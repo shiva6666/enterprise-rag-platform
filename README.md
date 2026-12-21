@@ -1,2 +1,56 @@
-# enterprise-rag-platform
-enterprise rag platform
+# Enterprise RAG Platform — Architecture, Concepts & Build Roadmap
+
+> **Audience**: Staff-level Fullstack Engineer (15+ YoE) building a production-grade, multi-tenant, permission-aware Enterprise Retrieval-Augmented Generation (RAG) platform from zero to GA.
+>
+> **Core Principle**: Skip the "hello world PDF chatbot" abstractions. Treat RAG as a **distributed information retrieval + security + systems engineering** problem where the LLM is just the final synthesis layer.
+
+---
+
+## Documentation Map
+
+Start with the **Roadmap** to sequence your build, then read the **Concept Guides** in order — each maps directly to specific boxes on the three reference architecture diagrams in [`docs/assets/`](docs/assets/).
+
+### Planning & Architecture
+| Document | Purpose | Key Diagrams Covered |
+| --- | --- | --- |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Phased Staff-level build roadmap (Phase 0 → Phase 6), tech-stack trade-offs, MVP/V1/GA exit gates, risk register, and sprint-level deliverables | All (1/3, 2/3, 3/3) |
+| [`docs/concepts/00-architecture-overview.md`](docs/concepts/00-architecture-overview.md) | End-to-end mental model, the 3 planes (Ingestion, Serving, Governance), core invariants, failure taxonomy, and cross-diagram trace | All (1/3, 2/3, 3/3) |
+
+### Deep-Dive Concept Guides
+| # | Document | Topics Covered | Diagram Sections |
+| --- | --- | --- | --- |
+| 01 | [`docs/concepts/01-connectors-ingestion-and-idempotency.md`](docs/concepts/01-connectors-ingestion-and-idempotency.md) | Connectors, incremental cursors, webhooks, CDC, deterministic IDs, state machine, idempotent upserts, DLQ, blue/green version swap, delete fan-out, ACL propagation, reconciliation | Diagram 1: A, B, G, H · Diagram 3: E |
+| 02 | [`docs/concepts/02-parsing-ocr-normalization-and-chunking.md`](docs/concepts/02-parsing-ocr-normalization-and-chunking.md) | Magic bytes, malware/quarantine, layout-aware parsing, OCR routing, Unicode NFC & boilerplate removal, metadata envelope, 6 chunking strategies compared, chunk record anatomy, parent-child chunking | Diagram 1: C, D |
+| 03 | [`docs/concepts/03-embeddings-and-storage-topology.md`](docs/concepts/03-embeddings-and-storage-topology.md) | Vector geometry (cosine/dot/L2), embedding batching & rate limits, model versioning & blue/green re-index, HNSW/IVF ANN internals, inverted index & BM25 intuition, the **5 distinct storage artifacts** | Diagram 1: E, F |
+| 04 | [`docs/concepts/04-query-pipeline-and-hybrid-retrieval.md`](docs/concepts/04-query-pipeline-and-hybrid-retrieval.md) | Gateway auth/tenant resolution, multi-turn follow-up resolution, query rewriting/expansion/HyDE trade-offs, pre-filter ACL compilation, parallel dense + sparse retrieval, score incomparability, **worked RRF & weighted fusion math** | Diagram 2: A, B, C, D, E |
+| 05 | [`docs/concepts/05-reranking-context-assembly-and-citations.md`](docs/concepts/05-reranking-context-assembly-and-citations.md) | Bi-encoder vs cross-encoder, LLM rerankers, dedupe, ACL defense-in-depth re-check, token budgeting, "lost in the middle", citation map, prompt isolation, grounded generation, citation validation, SSE streaming, 5 fallback paths | Diagram 2: F, G, H, I, J |
+| 06 | [`docs/concepts/06-multitenancy-identity-and-security.md`](docs/concepts/06-multitenancy-identity-and-security.md) | 3 tenant isolation models, 6 tenant boundaries, SSO (OIDC/SAML), SCIM sync, RBAC/ABAC/doc ACLs, 6 trust boundaries, KMS/TLS/PII/residency, 3rd-party LLM egress policy, **prompt injection defense-in-depth** & tool auth | Diagram 3: A, B, C, D |
+| 07 | [`docs/concepts/07-scaling-freshness-evaluation-and-observability.md`](docs/concepts/07-scaling-freshness-evaluation-and-observability.md) | Independent Ingestion vs Serving scaling, tenant+ACL-scoped Redis caching, freshness SLIs/SLOs, **offline & online evals** (worked `Recall@K`, `Precision@K`, `MRR`, `NDCG`, faithfulness, citation correctness), OTel trace waterfall, stage-by-stage debugging | Diagram 3: E, F, G, H |
+
+### Implementation Templates
+| Document | Purpose |
+| --- | --- |
+| [`docs/templates/schemas.md`](docs/templates/schemas.md) | Canonical Postgres + `pgvector` DDL, metadata envelope, chunk & citation JSON schemas, OpenSearch & Qdrant mappings, and TypeScript API contracts |
+| [`docs/templates/adr-template.md`](docs/templates/adr-template.md) | Staff-level ADR template + 5 pre-filled starter ADRs covering the highest-leverage architecture decisions |
+
+---
+
+## Reference Architecture Diagrams
+
+### 1/3 — Document Ingestion + Knowledge Indexing (Offline / Async Plane)
+![Document Ingestion and Knowledge Indexing](docs/assets/diagram-1-ingestion-indexing.jpg)
+
+### 2/3 — Hybrid Retrieval, Reranking + Grounded Generation (Online Serving Plane)
+![Hybrid Retrieval, Reranking and Grounded Generation](docs/assets/diagram-2-retrieval-generation.jpg)
+
+### 3/3 — Security, Governance, Infrastructure + Observability (Cross-Cutting Plane)
+![Security, Governance, Infrastructure and Observability](docs/assets/diagram-3-security-governance-observability.jpg)
+
+---
+
+## Suggested Reading Order
+
+- **If you want the big picture first (30 min)**: `00-architecture-overview.md` → `ROADMAP.md`
+- **Before writing your ingestion pipeline**: `01` → `02` → `03` → `templates/schemas.md`
+- **Before writing your query/chat API**: `04` → `05` → `07` (eval section)
+- **Before onboarding a second enterprise tenant**: `06` → `07` (scaling & observability) → `templates/adr-template.md`
