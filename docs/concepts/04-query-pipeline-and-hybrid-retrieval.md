@@ -8,7 +8,7 @@
 
 ## 1. User Query Entry & RAG API Gateway
 
-Clients include the enterprise web app, multi-turn chat interface, embedded internal apps, and service-to-service API clients. Every request carries:
+Clients include the enterprise web app, multi-turn chat interface, embedded internal apps, and service-to-service API clients. A client request may contain:
 
 ```json
 {
@@ -18,17 +18,17 @@ Clients include the enterprise web app, multi-turn chat interface, embedded inte
   "query": "what about the previous document?"
 }
 ```
-*(In production, `user_id` and `tenant_id` are **derived from the verified SSO JWT/session token**, never trusted from the request body!)*
+*(Treat any identity fields supplied by a client as untrusted. In production, derive `user_id` and `tenant_id` from the verified SSO session/token, never from the request body.)*
 
 ### Strict Gateway Sequence (Fail-Closed Before Touching Any Data)
 
 ```mermaid
 flowchart LR
-    REQ["Incoming Request"] --> A1["1. Authentication<br/>Verify SSO JWT / mTLS"]
-    A1 --> A2["2. Authorization<br/>May u_17 use this app?"]
-    A2 --> A3["3. Rate Limiting<br/>Per user + per tenant"]
-    A3 --> A4["4. Request Validation<br/>Size · schema · encoding"]
-    A4 --> A5["5. Tenant Resolution<br/>t_acme → config + indices"]
+    REQ["Incoming Request"] -->     A1["1. Authentication<br/>Verify SSO JWT / mTLS"]
+    A1 --> A5["2. Tenant Resolution<br/>Verified identity → tenant config"]
+    A5 --> A2["3. Authorization<br/>May this identity use the app?"]
+    A2 --> A3["4. Rate Limiting<br/>Per user + per tenant"]
+    A3 --> A4["5. Request Validation<br/>Size · schema · encoding"]
     A5 --> OK["Proceed to Query Pipeline"]
 
     A1 -. "401" .-> DENY["STOP — Nothing Retrieved"]
@@ -58,9 +58,9 @@ Turn 1 User:      "What is the hotel limit in the Expense Policy?"
 Turn 1 Assistant: "...300 EUR/night in EMEA..."  (cited: Expense Policy v7)
 Turn 2 User:      "what about the previous document?"
 
-Resolution step reads conversation history (NOT the knowledge base!):
-  ──▶ Standalone query: "hotel limit in Expense Policy v6"
-  ──▶ Retrieval now accurately targets v6 instead of searching for the literal phrase "previous document"!
+Resolution step uses conversation history (not the knowledge base) only when the reference is unambiguous:
+  ──▶ If history clearly identifies v6 as the previous version, resolve to "hotel limit in Expense Policy v6".
+  ──▶ If "previous document" could refer to multiple sources or versions, ask a clarifying question instead of guessing.
 ```
 
 ### Optional Query Transformations (Every LLM Call Costs Latency + Dollars!)

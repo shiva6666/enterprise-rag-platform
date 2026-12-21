@@ -38,11 +38,11 @@ flowchart TB
      ```text
      emb:{tenant_id}:{model_name}:{model_ver}:{dim}:{sha256(normalized_text)}
      ```
-   - **Retrieval / Query cache** (MUST include canonical ACL hash!):
+   - **Retrieval / Query cache** (must include the complete authorization and query context):
      ```text
-     qry:{tenant_id}:{sha256(sorted_effective_acl_groups)}:{max_classification}:{index_epoch}:{sha256(query)}
+     qry:{tenant_id}:{sha256(canonical_entitlements)}:{max_classification}:{filters_hash}:{index_epoch}:{model_version}:{sha256(query)}
      ```
-   - **Gotcha**: If you forget `acl_hash` in the cache key, User B (`grp:eng`) hits User A's (`grp:finance`) cached answer — **instant catastrophic leak!** And include `index_epoch` (or actively delete keys) so doc updates/deletes/ACL revocations invalidate immediately.
+   - **Gotcha**: If the cache key omits effective entitlements or other authorization inputs, User B (`grp:eng`) may receive User A's (`grp:finance`) cached answer. Include an index epoch or reliably invalidate entries on document/ACL changes. If authorization state cannot be represented safely, use a user-scoped key or do not cache results.
    - Cache keys are security boundaries, not just performance hints. Prefer cache misses or user-specific retrieval cache entries until ACL-effective membership and index epochs are cryptographically/operationally stable. Never cache raw restricted evidence in Redis if it is outside the tenant's retention, encryption, and residency controls.
 3. **LLM Gateway Resilience**:
    - **Per-tenant token buckets** (prevent one runaway script from exhausting org API quota).
@@ -106,7 +106,7 @@ Rank 5: Z  (irrelevant, grade = 0)
 | **Answer Relevance** | Does the answer actually address the user's question (vs evading or rambling)? | LLM-as-judge rubric (or reverse-question embedding similarity) |
 | **Context Relevance** | Were the retrieved chunks passed to the LLM focused, or mostly filler noise? | Fraction of context sentences relevant to the query |
 | **Citation Correctness** | Do `[S#]` markers exist in `citation_map` **AND** actually support the attached sentence? | Deterministic ID check (100% online) + claim-to-chunk judge check (offline/sampled) |
-| **Unsupported-Claim Rate** | What % of factual claims in answers have *no* backing in `<evidence>`? | `1 - Faithfulness` (target: `< 2%` in enterprise production!) |
+| **Unsupported-Claim Rate** | What % of factual claims in answers have *no* backing in `<evidence>`? | `1 - Faithfulness`; define a target from the domain's risk tolerance and measured baseline |
 
 ### Building a Great Golden Dataset (Don't Rely Only on Synthetic Qs!)
 Include these 6 categories in every eval suite:
@@ -152,8 +152,8 @@ user_query            [███████████████████
 - **Security audit events** (separate immutable sink / SIEM): Access denials, cross-tenant rejections, PII redactions, egress blocks, prompt-injection flags, and denied tool calls.
 
 ### Privacy-Safe Observability Rule (Critical!)
-> **Traces and standard ops logs store IDs, hashes, scores, and timings — NEVER raw restricted document text!**
-> Logs must obey the same tenant isolation, RBAC, and retention rules as the source documents themselves. Otherwise your Observability dashboard (Datadog / Langfuse / Grafana) becomes an unguarded shadow copy of your entire company's secrets!
+> **Traces and standard ops logs should avoid raw restricted document text.** IDs, hashes, scores, and timings may themselves be sensitive and need tenant-aware access controls, retention limits, and redaction.
+> Logs must obey the same tenant isolation, RBAC, and retention requirements as the source documents. Otherwise observability systems can become an unguarded copy of sensitive data.
 
 ### Stage-by-Stage Debugging Checklist (From a Single `trace_id`)
 1. **Indexed & fresh?** Check `documents.active_version`, `ingestion_lag`, and DLQ.

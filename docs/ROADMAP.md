@@ -28,11 +28,11 @@ flowchart LR
 
 ### Non-Negotiable Day-1 Invariants
 Even in Phase 1 with a single local test tenant, **never** compromise these five contracts:
-1. **Every document, chunk, vector, cache key, and log line carries `tenant_id`.** Adding tenancy retroactively requires re-indexing and auditing every query path.
-2. **Deterministic composite identifiers**: `doc_id = hash(source_system, source_id)` and `chunk_id = f"{doc_id}#{version}#c{chunk_index:04d}"`. This guarantees idempotent retries and atomic version swaps.
+1. **Every tenant-owned document, chunk, vector, and cache entry is tenant-scoped.** Telemetry must be attributable to a tenant but also access-controlled and scrubbed; do not copy raw user input or restricted content into logs.
+2. **Deterministic composite identifiers**: `doc_id = hash(tenant_id, source_system, source_id)` and `chunk_id = f"{doc_id}#{version}#c{chunk_index:04d}"`. This supports idempotent retries and versioned updates.
 3. **Pre-filtering ACLs in the retriever**, never post-filtering in app code — even if Phase 1 only seeds mock ACL arrays like `["grp:engineering"]`.
 4. **Separate retrieval from generation in telemetry and evals.** If an answer is wrong, you must know within 30 seconds whether it was a *retrieval miss* or a *generation failure*.
-5. **Strict citation map provenance.** Every `[S#]` marker returned to the UI must resolve to an actually retrieved `chunk_id` in that request's citation map.
+5. **Strict citation map provenance.** Every `[S#]` marker rendered by the UI must resolve to a retrieved `chunk_id` in that request's citation map.
 
 ---
 
@@ -83,11 +83,11 @@ The reference diagrams are intentionally vendor-neutral. Start with minimal movi
 - **Read first**: [`02-parsing-ocr-normalization-and-chunking.md`](concepts/02-parsing-ocr-normalization-and-chunking.md), [`03-embeddings-and-storage-topology.md`](concepts/03-embeddings-and-storage-topology.md), [`05-reranking-context-assembly-and-citations.md`](concepts/05-reranking-context-assembly-and-citations.md)
 - **Deliverables**:
   - [ ] File upload ingestion endpoint: validates magic bytes, size limits, computes `sha256` `content_hash`, persists raw bytes in S3/MinIO
-  - [ ] Basic pipeline: text extraction (PDF, DOCX, Markdown, HTML), Unicode NFC normalization, recursive character chunking with heading context + overlap
+  - [ ] Basic pipeline: text extraction (PDF, DOCX, Markdown, HTML), Unicode normalization, recursive chunking with heading context + overlap
   - [ ] Deterministic `doc_id`, `version`, `chunk_id` + metadata envelope persisted through every stage
   - [ ] Batch embedding service with exponential backoff + model name/version/dim stamped on every vector
   - [ ] Online `/v1/chat` endpoint: JWT stub → `TenantContext` → dense vector search with pre-filter (`tenant_id`, `acl`, `classification`) → top-8 context builder with citation map `[S1..S8]` → LLM call with delimited `<evidence>` block → SSE streaming
-  - [ ] Citation validator stripping any invented `[S#]` not present in the citation map
+  - [ ] Citation validation before markers are rendered; buffer partial markers and withhold or flag unknown citation IDs
   - [ ] Minimal Next.js UI: document uploader + chat pane with inline `[S1]` pills opening the exact source excerpt & page number
 - **Exit Gate**: End-to-end test uploads 20 diverse enterprise docs (policies, runbooks, FAQs) tagged with 2 mock groups (`grp:finance`, `grp:eng`); user in `grp:eng` **never** retrieves or sees references to `grp:finance` docs, even when asking directly about their exact title.
 
@@ -145,7 +145,7 @@ The reference diagrams are intentionally vendor-neutral. Start with minimal movi
   - [ ] OIDC/SAML SSO integration (Entra ID / Okta / Google Workspace) + token verification middleware
   - [ ] SCIM 2.0 / Directory sync for users, nested groups, and deprovisioning (leavers)
   - [ ] Access Control Service unifying RBAC (reader/admin), ABAC (department/region/clearance), and inherited document ACLs
-  - [ ] **Tenant- + ACL-scoped caching** in Redis (`sha256(tenant_id, canonical_acl_hash, query_hash, model_version)`) + invalidation on ACL/doc change
+  - [ ] **Tenant- and authorization-context-scoped caching** in Redis (include a canonical entitlement fingerprint, classification limit, filters, index epoch, and model version) + invalidation on ACL/doc change
   - [ ] Per-tenant rate limiting, token quotas, and usage metering ledger (queries, tokens, docs, storage GB)
   - [ ] **Data classification & 3rd-party LLM egress policy**: route `CONFIDENTIAL`/`RESTRICTED` chunks strictly to self-hosted or zero-retention private endpoints; PII detection/redaction at ingestion and pre-egress
   - [ ] Automated cross-tenant penetration test suite (attempts IDOR, missing filter, cache collision, prompt-extracted metadata, log leakage)
@@ -159,7 +159,7 @@ The reference diagrams are intentionally vendor-neutral. Start with minimal movi
 - **Read first**: [`06-multitenancy-identity-and-security.md`](concepts/06-multitenancy-identity-and-security.md), [`07-scaling-freshness-evaluation-and-observability.md`](concepts/07-scaling-freshness-evaluation-and-observability.md)
 - **Deliverables**:
   - [ ] Prompt-injection content scanner (ingestion-time tagging + query-time scoring → flag, downrank, or quarantine)
-  - [ ] Hardened instruction/data separation in prompt templates + adversarial red-team test cases in `services/evals`
+  - [ ] Structured instruction/data separation in prompt templates, treated as a mitigation rather than a prompt-injection guarantee, plus adversarial red-team cases in `services/evals`
   - [ ] Tool authorization gate (if adding agentic tools later): read-only by default, policy checked against **user identity**, never document instructions, explicit confirmation for side effects
   - [ ] Full OpenTelemetry distributed trace per query (`trace_id` spanning query transform → ACL filter → parallel vector + keyword → fusion → rerank → context assembly → LLM → validation)
   - [ ] Privacy-safe telemetry scrubbing: traces store `chunk_id`s, scores, and timings — **never** restricted chunk text
@@ -183,7 +183,7 @@ The reference diagrams are intentionally vendor-neutral. Start with minimal movi
   - [ ] Per-tenant KMS encryption, retention policy enforcement (TTL purge), access review export, and region pinning verification
   - [ ] Disaster recovery drill: restore metadata DB + object store + rebuild vector/keyword indices from scratch (prove indices are truly derived/rebuildable!)
   - [ ] CI/CD quality gates: block deploys if golden eval `Recall@20` or `Faithfulness` drops below baseline threshold
-- **Exit Gate**: Target SLOs validated under load test (example targets: **TTFT p95 < 1.2s**, **retrieval + rerank p95 < 350ms**, **permission sync lag < 5m**, **citation validity > 99%**, **Recall@20 ≥ 0.90**, **0 cross-tenant leaks**).
+- **Exit Gate**: Target SLOs validated under load test. Example targets (to be agreed against measured baselines): **TTFT p95 < 1.2s**, **retrieval + rerank p95 < 350ms**, **permission sync lag < 5m**, **citation validity > 99%**, **Recall@20 ≥ 0.90**, and **0 cross-tenant leaks**.
 
 ---
 
@@ -191,12 +191,12 @@ The reference diagrams are intentionally vendor-neutral. Start with minimal movi
 
 | Risk | Likelihood | Impact | Mitigation (Built Into Roadmap) |
 | --- | --- | --- | --- |
-| **ACL / tenant data leak via missing filter or cache collision** | Medium | Catastrophic | Mandatory `TenantContext` wrapper (P0), pre-filter pushdown in both branches (P2), ACL re-check before prompt (P2), tenant+ACL hash in Redis key (P4), automated pen-test suite (P4) |
+| **ACL / tenant data leak via missing filter or cache collision** | Medium | Catastrophic | Mandatory `TenantContext` wrapper (P0), pre-filter pushdown in both branches (P2), ACL re-check before prompt (P2), authorization-context-scoped Redis keys (P4), automated security tests (P4) |
 | **Ghost/deleted/stale docs cited by LLM** | High | High | Atomic version swap (P3), delete fan-out across all 5 artifacts + cache (P3), reconciliation drift job (P3), freshness SLO alert (P5) |
 | **Unmeasured "vibe-driven" quality regressions** | High | High | Build golden eval set in P2 *before* optimizing chunking/prompts/models; run in CI on every change |
 | **Embedding model upgrade breaks live search** | Medium | High | Store `model_name + version + dim` on every vector (P1); blue/green index alias swap workflow rehearsed in P3 |
 | **Noisy-neighbor bulk reindex starves chat latency** | High | Medium | Independent Ingestion vs Serving pools + queues + connection pool separation (P3/P6) |
-| **Indirect prompt injection hijacks outputs/tools** | Medium | High | Strict XML/delimiter data separation, scanning, read-only default tools, user-identity tool auth (P5) |
+| **Indirect prompt injection hijacks outputs/tools** | Medium | High | Delimited untrusted evidence, scanning, read-only default tools, deterministic user-identity authorization (P5); delimiters and scanners are not guarantees |
 | **Over-engineering infra before product-market fit** | High | Medium | Start with Postgres+`pgvector`+Redis+MinIO in P0–P2; trigger dedicated clusters strictly by measured thresholds |
 | **Runaway LLM / embedding API costs** | Medium | Medium | Batching, embedding cache, per-tenant quotas/metering, model tiering, strict evidence token budget |
 

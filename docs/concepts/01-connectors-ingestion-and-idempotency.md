@@ -88,7 +88,7 @@ Every stage from discovery to final UI citation carries the exact same lineage f
 
 | Field | How It Is Computed | Why It Matters |
 | --- | --- | --- |
-| `doc_id` | Deterministic hash / mapping of `(tenant_id, source_system, source_id)` | Survives file renames and folder moves; prevents duplicate docs across connectors |
+| `doc_id` | Deterministic hash / mapping of `(tenant_id, source_system, source_id)` | Survives file renames and folder moves within a source identity; prevents duplicate docs across connector retries |
 | `version` | Source `etag` / `modified_time` or monotonic counter (`v7`, `v8`) | Distinguishes updates atomically for blue/green version swap |
 | `content_hash` | `SHA-256(raw_bytes)` | Detects *no-op* metadata touches (e.g., someone renamed a file or re-saved unchanged bytes — **skip OCR & re-embedding!**) |
 | `acl_hash` | `SHA-256(sorted(unique(acl)))` | Detects permission-only changes instantly without diffing huge arrays |
@@ -99,7 +99,7 @@ Every stage from discovery to final UI citation carries the exact same lineage f
 | --- | --- | --- | --- | --- |
 | `doc_id` not in DB | **Ingest new** (`v1`) | Yes | Yes | High |
 | `etag`/`mtime` changed **AND** `content_hash` changed | **Reprocess** (`vN+1`) | Yes | Yes | High |
-| `etag`/`mtime` changed **BUT** `content_hash` identical | Update metadata only | **No** | **No** | Near zero |
+| `etag`/`mtime` changed **BUT** `content_hash` identical and parser/embedding configuration is unchanged | Update metadata only | **No** | **No** | Near zero |
 | `acl_hash` changed (content unchanged) | **ACL fast-path** across DB + both indices + cache | **No** | **No** | Very low |
 | Gone from full listing OR delete event | **Delete fan-out** across all stores + cache | No | No | Low |
 
@@ -155,7 +155,7 @@ Every worker stage must be **safe to execute twice** (queues deliver *at-least-o
 - **Deterministic chunk keys**: `chunk_id = f"{doc_id}#{version}#c{chunk_index:04d}"`
 - **Database writes**: `INSERT ... ON CONFLICT (chunk_id) DO UPDATE ...`
 - **Vector & Keyword writes**: `upsert(id=chunk_id, ...)` — never blind `insert` with random UUIDs!
-- **Orchestration guard**: Compare incoming job `version` against current `latest_indexed_version` before writing; ignore stale out-of-order deliveries (e.g., delayed `v6` arriving after `v7` already succeeded).
+- **Orchestration guard**: Do not order opaque ETags lexicographically. Compare a source-provided monotonic version/sequence when available; otherwise verify the job against the latest source state or a connector-issued generation before activation.
 
 ---
 
@@ -168,16 +168,14 @@ Never delete `v7` *before* indexing `v8` — during the 30–300 seconds it take
 t0: v7 is INDEXED and serving traffic.
 t1: Source edit detected (v8). Register v8 (status=INGESTING).
 t2: Parse, normalize, chunk, embed ONLY v8 chunks (doc_8812#v8#c0000..c0011).
-t3: Upsert v8 chunks into Metadata DB, Keyword Index, and Vector Index.
-    (Note: During t3, retrieval deduplicates by doc_id or prefers latest active_version!)
-t4: Atomically flip documents.active_version = "v8" in Metadata DB.
+t3: Upsert v8 chunks as inactive into the Metadata DB, Keyword Index, and Vector Index; verify all writes.
+t4: In one Metadata DB transaction, set documents.active_version = "v8".
+    The DB pointer is authoritative; retrieval re-checks it before context assembly.
 t5: Mark v7 as SUPERSEDED → delete v7 chunk records from Vector + Keyword indices.
 t6: Invalidate caches referencing doc_8812.
 ```
 
-> **Subtle Edge Case (Mixed Versions in Top-K)**: Between `t3` and `t5`, both `v7` and `v8` chunks exist in the search indices. Two clean fixes:
-> 1. **Recommended**: Keep an `is_active: true/false` filter flag or join/check `active_version` in the Context Builder (step G), flipping `v7` → inactive *immediately after* `v8` is fully uploaded.
-> 2. **Alternative**: In retrieval, attach `doc_version` and drop any chunk whose version doesn't match the doc's `active_version` from the Metadata DB during the defense-in-depth check.
+> **Subtle Edge Case (Mixed Versions in Top-K)**: Between upload and cleanup, multiple versions can exist in the indices. Use index `is_active` flags to reduce stale candidates, but treat the metadata DB's `active_version` as authoritative and re-check it before prompt assembly. Over-fetch if stale candidates could otherwise starve the result set.
 
 ### B. Delete Fan-Out (Every Store + Cache)
 A deleted document left in *any* derived store is a compliance and hallucination bug ("ghost citations" pointing to 404 URLs).
@@ -194,7 +192,7 @@ flowchart LR
 
 ### C. Permission Change Propagation (Fast Path)
 Suppose `grp:finance` is revoked from `doc_8812`, or user `u_17` leaves `grp:finance`:
-- **Document ACL change**: Update `acl` on `documents` row → batch-update `acl` payload on **every chunk** of `doc_8812` in Vector + Keyword indices (no re-embedding!) → invalidate caches → verify `acl_hash` matches.
+- **Document ACL change**: Apply the new ACL to the authoritative metadata first (denying newly revoked access), then patch **every chunk** in Vector + Keyword indices (no re-embedding), invalidate affected caches, and verify `acl_hash` convergence. Grant access only as each required index is ready.
 - **User group membership change**: Update Identity/ACL cache immediately (e.g., via SCIM webhook or short TTL) — since queries compile the user's current `groups` list on every request, removing `u_17` from `grp:finance` revokes access on the **very next query** even if the document's ACL itself didn't change!
 - **SLO**: Measure `permission_sync_lag = t_applied_in_all_indices - t_source_changed` as a first-class alertable SLO (e.g., `p95 < 5 min` webhook, `< 15 min` polled).
 
