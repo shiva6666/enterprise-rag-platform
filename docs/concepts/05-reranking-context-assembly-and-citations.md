@@ -160,9 +160,10 @@ Original Source:   https://sharepoint/.../Expense-Policy.docx#page=4  (§2.1 Lim
 - Users expect tokens immediately (**TTFT < 1.2s**).
 - **How to stream safely *and* validate citations**:
   1. Stream tokens over **Server-Sent Events (SSE)** in real time (`event: token`).
-  2. Emit a final structured `event: citations` payload containing validated citation records (`title`, `page`, `section`, `excerpt`, `source_url`, `doc_version`) and a `validation_status` flag.
-  3. On the rare occasion a phantom `[S9]` streams out, emit `event: correction` / strip it cleanly when finalizing the message. For **ultra-regulated** outputs (medical/legal), buffer sentence-by-sentence or full response before releasing.
-  4. Render follow-up chips + **thumbs up/down + comment** button tied to `trace_id` (feeds directly back into Diagram 3/3's golden eval set!).
+  2. Render a citation marker only after the marker ID has been verified against the request's citation map.
+  3. Emit a final structured `event: citations` payload containing validated citation records (`title`, `page`, `section`, `excerpt`, `source_url`, `doc_version`) and a `validation_status` flag.
+  4. Never emit a promise of immutability for streamed text: if final faithfulness or safety validation fails, emit an explicit `event: correction` and replace/withhold the answer. For **ultra-regulated** outputs (medical/legal), buffer sentence-by-sentence or the full response before releasing.
+  5. Render follow-up chips + **thumbs up/down + comment** button tied to `trace_id` (feeds directly back into Diagram 3/3's golden eval set!).
 
 ---
 

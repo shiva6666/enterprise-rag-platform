@@ -35,6 +35,10 @@ CREATE TABLE sources (
     health_status       TEXT NOT NULL DEFAULT 'healthy',
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE sources ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_sources ON sources
+    USING (tenant_id = current_setting('app.current_tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
 
 -- ─── Documents (Logical Entity) ────────────────────────────────────────
 CREATE TABLE documents (
@@ -82,6 +86,33 @@ CREATE TABLE document_versions (
     indexed_at          TIMESTAMPTZ,
     PRIMARY KEY (doc_id, version)
 );
+ALTER TABLE document_versions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_document_versions ON document_versions
+    USING (tenant_id = current_setting('app.current_tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
+
+-- ─── Durable Ingestion Jobs ────────────────────────────────────────────
+CREATE TABLE ingestion_jobs (
+    job_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id           TEXT NOT NULL REFERENCES tenants(tenant_id),
+    doc_id              TEXT NOT NULL,
+    version             TEXT NOT NULL,
+    stage               TEXT NOT NULL,
+    status              TEXT NOT NULL
+                        CHECK (status IN ('QUEUED','RUNNING','SUCCEEDED','FAILED','RETRYING','DLQ')),
+    idempotency_key     TEXT NOT NULL,
+    attempt_count       SMALLINT NOT NULL DEFAULT 0,
+    failed_stage        TEXT,
+    last_error_code     TEXT,
+    available_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (tenant_id, idempotency_key)
+);
+ALTER TABLE ingestion_jobs ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_ingestion_jobs ON ingestion_jobs
+    USING (tenant_id = current_setting('app.current_tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
 
 -- ─── Chunks (Deterministic IDs, Derived Vectors Optional Here) ─────────
 CREATE TABLE chunks (
@@ -137,12 +168,27 @@ CREATE TABLE audit_events (
 -- ─── Row-Level Security (Hard Tenant Backstop) ─────────────────────────
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chunks    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_events ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation_documents ON documents
-    USING (tenant_id = current_setting('app.current_tenant_id', true));
+    USING (tenant_id = current_setting('app.current_tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
 
 CREATE POLICY tenant_isolation_chunks ON chunks
-    USING (tenant_id = current_setting('app.current_tenant_id', true));
+    USING (tenant_id = current_setting('app.current_tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
+
+CREATE POLICY tenant_isolation_audit_events ON audit_events
+    USING (tenant_id = current_setting('app.current_tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
+
+-- Force RLS even for table owners in application databases.
+ALTER TABLE sources FORCE ROW LEVEL SECURITY;
+ALTER TABLE documents FORCE ROW LEVEL SECURITY;
+ALTER TABLE document_versions FORCE ROW LEVEL SECURITY;
+ALTER TABLE chunks FORCE ROW LEVEL SECURITY;
+ALTER TABLE ingestion_jobs FORCE ROW LEVEL SECURITY;
+ALTER TABLE audit_events FORCE ROW LEVEL SECURITY;
 ```
 
 ---

@@ -54,3 +54,13 @@ Start with the **Roadmap** to sequence your build, then read the **Concept Guide
 - **Before writing your ingestion pipeline**: `01` → `02` → `03` → `templates/schemas.md`
 - **Before writing your query/chat API**: `04` → `05` → `07` (eval section)
 - **Before onboarding a second enterprise tenant**: `06` → `07` (scaling & observability) → `templates/adr-template.md`
+
+---
+
+## Documentation Contract
+
+- The three files in [`docs/assets/`](docs/assets/) are the **visual source of truth**. Concept guides expand the architecture shown in those diagrams; the implementation schemas and roadmap must match them.
+- The reference architecture uses **logical artifacts and planes**, not a required vendor deployment. PostgreSQL, S3, Redis, OpenSearch, and Qdrant are baseline candidates; every component is replaceable behind repository interfaces.
+- The examples are not universal sizing targets. Evaluate chunk size, RRF weight, isolation tier, cache TTL, reranker threshold, and service thresholds against your corpus and golden dataset.
+- All identity fields in examples are derived from verified sessions or workload identities. Never accept `tenant_id`, `user_id`, `groups`, or `acl` from an application request body.
+- Numbers labeled as targets are staff-level starting hypotheses, not production guarantees. Record measured baselines and tighten them by tenant tier and workload.

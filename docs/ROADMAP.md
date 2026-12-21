@@ -109,6 +109,7 @@ The reference diagrams are intentionally vendor-neutral. Start with minimal movi
   - [ ] Automated metrics runner computing `Recall@5/20/50`, `Precision@K`, `MRR`, `NDCG@10`, plus LLM-as-judge `Faithfulness`, `Citation Correctness`, `Unsupported-Claim Rate`
   - [ ] User feedback capture (thumbs up/down + reason) stored with `trace_id` for triage into the golden dataset
 - **Exit Gate**: Hybrid + Rerank demonstrates measurable lift in `Recall@20` and `MRR` over dense-only baseline on the golden set; eval suite runs as a repeatable CLI / CI gate with diff report.
+- **CI Output**: Report absolute metrics and a diff against the accepted baseline, with separate slices for exact codes, paraphrases, multi-hop questions, stale versions, and ACL adversarial cases.
 
 ---
 

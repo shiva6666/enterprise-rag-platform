@@ -43,6 +43,7 @@ flowchart TB
      qry:{tenant_id}:{sha256(sorted_effective_acl_groups)}:{max_classification}:{index_epoch}:{sha256(query)}
      ```
    - **Gotcha**: If you forget `acl_hash` in the cache key, User B (`grp:eng`) hits User A's (`grp:finance`) cached answer — **instant catastrophic leak!** And include `index_epoch` (or actively delete keys) so doc updates/deletes/ACL revocations invalidate immediately.
+   - Cache keys are security boundaries, not just performance hints. Prefer cache misses or user-specific retrieval cache entries until ACL-effective membership and index epochs are cryptographically/operationally stable. Never cache raw restricted evidence in Redis if it is outside the tenant's retention, encryption, and residency controls.
 3. **LLM Gateway Resilience**:
    - **Per-tenant token buckets** (prevent one runaway script from exhausting org API quota).
    - **Circuit breakers + provider fallbacks** (e.g., if primary Azure region returns 5xx/429 spikes → fail over to approved secondary region/model honoring residency rules!).

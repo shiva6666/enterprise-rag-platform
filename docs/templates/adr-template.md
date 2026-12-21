@@ -29,6 +29,9 @@ What are we choosing right now, and why?
 - Positive outcomes
 - Accepted trade-offs / failure modes
 - Mitigations
+- Security and tenancy invariants
+- Quality and cost impact
+- Rollback / migration plan
 
 ## Revisit Trigger
 Exact measurable threshold that causes us to re-open this ADR (e.g., `p95 > 80ms`, `chunks > 5M`, `compliance requirement`).

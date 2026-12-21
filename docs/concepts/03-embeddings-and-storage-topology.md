@@ -158,4 +158,4 @@ flowchart TB
 ### Do You Always Need 5 Separate Products?
 **No!** Distinguish *logical artifacts* from *physical vendors*:
 - **Up to ~1–5M chunks**: PostgreSQL + `pgvector` (vectors) + `tsvector`/ParadeDB (keyword) + relational tables (metadata) + S3/MinIO (docs & objects) = **just 2 infra services** (Postgres + S3) while preserving all 5 logical boundaries cleanly!
-- **Beyond ~5–10M chunks or tight filtered-ANN latency**: Peel **Keyword** → OpenSearch and **Vector** → Qdrant/Milvus/OpenSearch k-NN behind your repository interfaces.
+- **Beyond ~5–10M chunks or tight filtered-ANN latency**: Peel **Keyword** → OpenSearch/Elasticsearch and **Vector** → Qdrant/Milvus/OpenSearch k-NN behind your repository interfaces. Treat these thresholds as triggers for measurement, not as automatic architectural migration points.

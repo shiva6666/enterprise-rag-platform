@@ -42,7 +42,7 @@ flowchart TB
 > 2. **The tenant boundary must hold across ALL 6 surfaces**: Ingestion queues, Indices & DBs, **Redis Caches**, Retrieval filters, **Logs/Traces**, and Backups/Exports.
 
 ### Compile-Time / Structural Enforcement Pattern
-Never rely on developers remembering `WHERE tenant_id = ?`. Wrap every storage client behind a repository class whose constructor **requires** a non-null `TenantContext` object created solely by the auth middleware. Use **PostgreSQL Row-Level Security (RLS)** (`SET LOCAL app.current_tenant_id = 't_acme'`) as a hard database-level backstop!
+Never rely on developers remembering `WHERE tenant_id = ?`. Wrap every storage client behind a repository class whose constructor **requires** a non-null `TenantContext` object created solely by the auth middleware. Use **PostgreSQL Row-Level Security (RLS)** (`SET LOCAL app.current_tenant_id = 't_acme'`) as a hard database-level backstop. Apply RLS to every tenant-owned table, force RLS for application database roles, and add matching `USING` and `WITH CHECK` policies. An empty or missing tenant setting must deny access, not return an empty or all-tenant result.
 
 ---
 
