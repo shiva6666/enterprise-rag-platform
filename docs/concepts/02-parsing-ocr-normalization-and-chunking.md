@@ -29,6 +29,7 @@ flowchart LR
 - **Magic bytes vs extension**: Never trust `.pdf` or `.docx` extensions. Inspect leading bytes (`%PDF-`, `PK\x03\x04`, etc.) via `libmagic` to prevent parser exploits and disguised executables.
 - **Size & decompression limits**: Guard against zip bombs (`.docx`/`.xlsx`/`.pptx` are ZIP archives — enforce max uncompressed ratio and entry count).
 - **Malware scanning**: Stream through ClamAV or cloud scanning before touching heavy parsers.
+- **Parser isolation**: Run complex document parsers with resource limits and least privilege; file validation and malware scanning do not eliminate parser vulnerabilities.
 - **Content-hash deduplication**: Check `sha256(raw_bytes)`. If identical bytes already exist in the tenant for another source copy, avoid duplicate OCR/embedding work while preserving distinct `doc_id`/ACL references if needed.
 
 #### Stage 2 — Layout-Aware Document Parsing
@@ -47,12 +48,12 @@ Plain `pdf.extract_text()` destroys enterprise documents:
 #### Stage 3 — OCR + Multimodal Routing (Only When Needed)
 OCR is 10–50× slower and costlier than native parsing. **Route selectively**:
 - Check text density per page: e.g., if `chars_on_page < 50` AND page contains raster images → route *that specific page* (not the whole PDF!) to OCR.
-- Also catch **corrupt font encodings** (common in legacy PDFs): text exists, but high ratio of replacement glyphs (``, `cid:123`, non-printable ASCII) → fallback to OCR.
+- Also catch **corrupt font encodings** (common in legacy PDFs): text exists, but has a high ratio of replacement characters (`\uFFFD`), glyph placeholders such as `cid:123`, or non-printable characters → fallback to OCR.
 - **Table & chart understanding**: For complex charts/diagrams inside slides (PPTX) or PDFs, optionally pass cropped figures to a Vision-Language Model (VLM) to generate a concise textual description (cost-gated by tenant config!).
 
 #### Stage 4 — Normalization (Noise Removal Without Flattening)
- Enterprise PDFs repeat boilerplate on every single page. If left in, *every* chunk contains `"CONFIDENTIAL — Acme Corp — Page 4 of 22 — Legal Disclaimer"`, polluting BM25 term stats and embedding vectors!
-- **Unicode NFC normalization**: Canonicalizes decomposed accents (`e` + combining acute → `é`) so exact keyword search matches reliably. Fix smart quotes/ligatures (`ﬁ` → `fi`, `ﬂ` → `fl`).
+- Enterprise PDFs repeat boilerplate on every single page. If left in, *every* chunk contains `"CONFIDENTIAL — Acme Corp — Page 4 of 22 — Legal Disclaimer"`, polluting BM25 term statistics and embedding vectors.
+- **Unicode normalization**: NFC canonicalizes decomposed accents (`e` + combining acute → `é`) so equivalent text matches reliably. NFC does not expand compatibility ligatures such as `ﬁ`; apply targeted, documented substitutions or a policy-approved compatibility normalization when needed.
 - **Repeated header/footer stripping**: Detect lines appearing at the top/bottom of `> 60%` of pages (normalizing away page digits) and strip them.
 - **Whitespace & hyphenation repair**: Join line-break hyphens (`re-\nimbursement` → `reimbursement`), collapse erratic blank lines.
 - **Preserve structural markers**: Keep Markdown headings (`#`, `##`), list markers (`-`, `1.`), code fences (```` ``` ````), and table delimiters (`|`) intact for the chunker.

@@ -49,7 +49,7 @@ An **embedding model** maps variable-length text into a fixed-length vector of f
     "embedding_dim": 1024,
     "tenant_id": "t_acme",
     "acl": ["grp:finance", "u_17"],
-    "vector": [0.021, -0.115, 0.083]
+    "vector": "<1024-dimensional float array>"
   }
   ```
 
@@ -80,7 +80,7 @@ flowchart LR
 ## 2. How Vector & Keyword Indices Actually Work Under the Hood
 
 ### A. Dense Vector Search — HNSW (Hierarchical Navigable Small World)
-Exact brute-force comparison against 10M × 1024-d vectors takes ~40GB of floats and seconds per query. Production vector DBs use **ANN** (Approximate Nearest Neighbor) graphs — primarily **HNSW**.
+Exact brute-force comparison against 10M × 1024-dimensional float32 vectors requires about 41 GB for the raw vectors alone and can take seconds per query. Production vector DBs often use **ANN** (Approximate Nearest Neighbor) graphs such as **HNSW**.
 
 ```text
 Layer 2 (express highway — few nodes, long jumps):
@@ -100,10 +100,10 @@ Layer 0 (local streets — ALL chunks):
 - `efConstruction` (default 100–200): search width during indexing. Higher = better graph quality, slower ingest.
 - `efSearch` (query-time knob): search width during querying. Raise for higher recall; lower for faster p95 latency.
 
-**The Filtered-ANN Gotcha (CRITICAL for Multi-Tenant ACLs!)**:
+**The Filtered-ANN Gotcha (Critical for Multi-Tenant ACLs)**:
 Suppose Tenant B owns only **0.1%** of chunks in a shared HNSW index.
 - **Naive post-filtering**: Traverse HNSW for top-50 globally → drop 49.9 chunks belonging to other tenants → return **0 or 1 result**!
-- **Pre-filtering inside HNSW**: Modern engines (Qdrant, OpenSearch, Milvus, `pgvector 0.8+` iterative scans) apply the tenant/ACL bitset *during* graph traversal. **Benchmark heavily selective ACL filters** (e.g., 1 user owning 0.05% of corpus) — if graph connectivity breaks, either enable iterative scan, use per-tenant collections/partitions, or fall back to exact filtered scan when matched cardinality is tiny!
+- **Filtered ANN behavior varies by engine**: Some engines apply filters during traversal; others retrieve candidates and continue scanning iteratively until enough filtered results are found. These approaches are not equivalent to exact pre-filtered search. **Benchmark highly selective ACL filters** (e.g., a user matching 0.05% of the corpus) and measure recall as well as latency. Use iterative scans, partitions/namespaces, or exact filtered search when appropriate.
 
 ### B. Sparse / Keyword Search — Inverted Index & BM25
 Full-text engines (OpenSearch/Elasticsearch/Postgres FTS) build an **inverted index** mapping normalized terms → posting lists of `(doc/chunk_id, term_frequency, positions)`:

@@ -1,6 +1,6 @@
 # Architecture Decision Records (ADRs) — Template & Starter Pack
 
-> Document every high-leverage RAG decision here *before* writing code. When someone asks 6 months later *"Why RRF instead of weighted fusion?"* or *"Why Postgres `pgvector` instead of Pinecone?"*, the exact context, benchmark numbers, and revisit trigger live in version control.
+> Record high-leverage RAG decisions before implementation. Capture the context, evidence, trade-offs, and revisit trigger so future maintainers can understand why the decision was made.
 
 ---
 
@@ -34,17 +34,19 @@ What are we choosing right now, and why?
 - Rollback / migration plan
 
 ## Revisit Trigger
-Exact measurable threshold that causes us to re-open this ADR (e.g., `p95 > 80ms`, `chunks > 5M`, `compliance requirement`).
+State the observable event or measurable threshold that should reopen this ADR (e.g., `p95 > 80ms`, `chunks > 5M`, or a new compliance requirement).
 ```
 
 ---
 
-## Starter ADRs (Pre-Filled Baselines for Phase 0)
+## Starter ADRs (Suggested Baselines for Phase 0)
+
+These are examples, not evidence that a team has adopted the decisions. Review the assumptions, replace the context with project-specific constraints and measurements, and record ownership before treating an ADR as accepted.
 
 ### ADR-0001: Vector & Keyword Storage Baseline
 - **Status**: Accepted (Phase 0–2 baseline)
 - **Context**: Need all 5 logical storage artifacts without burning 3 weeks operating Kubernetes clusters for OpenSearch + Qdrant before proving retrieval quality.
-- **Decision**: Start with **PostgreSQL 16 + `pgvector` (HNSW)** + **Postgres `tsvector` FTS** + **MinIO/S3**, hidden behind abstract `VectorStore` and `KeywordStore` interfaces.
+- **Decision**: Start with **PostgreSQL 16 + `pgvector` (HNSW)** + **Postgres `tsvector` FTS** + **MinIO/S3**, behind `VectorStore` and `KeywordStore` interfaces.
 - **Consequences**: Minimal ops overhead; ACID transactions between `documents` and `chunks`; RLS tenant backstop. Trade-off: `ts_rank_cd` is weaker than true BM25, and filtered HNSW degrades at huge scale.
 - **Revisit Trigger**: Move Keyword → **OpenSearch** if exact-code `Recall@20` trails expectations in Phase 2 evals; move Vector → **Qdrant / OpenSearch k-NN** when corpus exceeds **5–10M chunks** or filtered retrieval p95 exceeds **80ms**.
 
@@ -80,6 +82,6 @@ Exact measurable threshold that causes us to re-open this ADR (e.g., `p95 > 80ms
 - **Context**: Enterprise tenants restrict sending `CONFIDENTIAL`/`RESTRICTED` documents to external consumer LLM APIs.
 - **Decision**: Enforce egress controls centrally inside the **LLM Gateway**:
   - `allow_external_llm = false` tenants route strictly to self-hosted VPC models or contracted zero-retention private endpoints in pinned regions.
-  - `CONFIDENTIAL`/`RESTRICTED` chunks trigger pre-egress PII redaction and audit logging before leaving the trust boundary.
-  - Zero-training contractual attestation required for all approved external providers.
+  - `CONFIDENTIAL`/`RESTRICTED` data may leave the trust boundary only when tenant policy explicitly permits the selected private endpoint; apply required redaction and audit controls first.
+  - Verify contractual retention, training, and regional-processing terms for every approved external provider. Redaction alone does not authorize egress.
 - **Revisit Trigger**: New region deployment or addition of any new model provider/sub-processor.

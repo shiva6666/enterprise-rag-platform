@@ -1,6 +1,6 @@
 # Enterprise RAG Platform — Architecture, Concepts & Build Roadmap
 
-> **Audience**: Staff-level Fullstack Engineer (15+ YoE) building a production-grade, multi-tenant, permission-aware Enterprise Retrieval-Augmented Generation (RAG) platform from zero to GA.
+> **Audience**: Engineers designing and building a production-grade, multi-tenant, permission-aware Enterprise Retrieval-Augmented Generation (RAG) platform.
 >
 > **Core Principle**: Skip the "hello world PDF chatbot" abstractions. Treat RAG as a **distributed information retrieval + security + systems engineering** problem where the LLM is just the final synthesis layer.
 
@@ -8,7 +8,7 @@
 
 ## Documentation Map
 
-Start with the **Roadmap** to sequence your build, then read the **Concept Guides** in order — each maps directly to specific boxes on the three reference architecture diagrams in [`docs/assets/`](docs/assets/).
+Start with the **Roadmap** to sequence your build, then read the **Concept Guides** in order. The guides explain the systems and security decisions behind the three reference architecture diagrams in [`docs/assets/`](docs/assets/).
 
 ### Planning & Architecture
 | Document | Purpose | Key Diagrams Covered |
@@ -59,8 +59,8 @@ Start with the **Roadmap** to sequence your build, then read the **Concept Guide
 
 ## Documentation Contract
 
-- The three files in [`docs/assets/`](docs/assets/) are the **visual source of truth**. Concept guides expand the architecture shown in those diagrams; the implementation schemas and roadmap must match them.
+- The diagrams in [`docs/assets/`](docs/assets/) are high-level visual references, not executable specifications. The written security invariants and schemas define implementation details; update the diagrams when the architecture changes.
 - The reference architecture uses **logical artifacts and planes**, not a required vendor deployment. PostgreSQL, S3, Redis, OpenSearch, and Qdrant are baseline candidates; every component is replaceable behind repository interfaces.
 - The examples are not universal sizing targets. Evaluate chunk size, RRF weight, isolation tier, cache TTL, reranker threshold, and service thresholds against your corpus and golden dataset.
 - All identity fields in examples are derived from verified sessions or workload identities. Never accept `tenant_id`, `user_id`, `groups`, or `acl` from an application request body.
-- Numbers labeled as targets are staff-level starting hypotheses, not production guarantees. Record measured baselines and tighten them by tenant tier and workload.
+- Numbers labeled as targets are starting hypotheses, not production guarantees. Record measured baselines and tune them by tenant tier, corpus, and workload.

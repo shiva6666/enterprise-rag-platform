@@ -1,6 +1,6 @@
 # Canonical Schemas & Interface Contracts
 
-> Copy-pasteable Day-1 reference schemas aligned across all 3 reference diagrams. Designed for PostgreSQL 16+ (with `pgvector`), OpenSearch, Qdrant, and a TypeScript/Python API boundary.
+> Reference schemas and examples aligned with the architecture guides. The PostgreSQL DDL is a starting point for PostgreSQL 16+ with `pgvector`; the Qdrant and API examples are illustrative and require adaptation to the chosen client and model.
 
 ---
 
@@ -22,6 +22,10 @@ CREATE TABLE tenants (
     config_json         JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE tenants ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_tenants ON tenants
+    USING (tenant_id = current_setting('app.current_tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
 
 -- ─── Data Sources & Sync Cursors ───────────────────────────────────────
 CREATE TABLE sources (
@@ -33,7 +37,8 @@ CREATE TABLE sources (
     sync_cursor         TEXT,                          -- opaque deltaToken / watermark
     last_synced_at      TIMESTAMPTZ,
     health_status       TEXT NOT NULL DEFAULT 'healthy',
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (source_id, tenant_id)
 );
 ALTER TABLE sources ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation_sources ON sources
@@ -42,9 +47,9 @@ CREATE POLICY tenant_isolation_sources ON sources
 
 -- ─── Documents (Logical Entity) ────────────────────────────────────────
 CREATE TABLE documents (
-    doc_id              TEXT PRIMARY KEY,              -- deterministic: 'doc_' || left(sha256(tenant|source|external_id), 16)
+    doc_id              TEXT PRIMARY KEY,              -- deterministic mapping/hash of tenant_id + source_system + external_source_id
     tenant_id           TEXT NOT NULL REFERENCES tenants(tenant_id),
-    source_id           TEXT NOT NULL REFERENCES sources(source_id),
+    source_id           TEXT NOT NULL,
     external_source_id  TEXT NOT NULL,                 -- source system's own immutable ID
     source_url          TEXT,
     title               TEXT NOT NULL,
@@ -59,17 +64,25 @@ CREATE TABLE documents (
     classification      TEXT NOT NULL DEFAULT 'INTERNAL'
                         CHECK (classification IN ('PUBLIC','INTERNAL','CONFIDENTIAL','RESTRICTED')),
     classification_rank SMALLINT NOT NULL DEFAULT 1,   -- 0=PUBLIC, 1=INTERNAL, 2=CONFIDENTIAL, 3=RESTRICTED
-    acl                 TEXT[] NOT NULL DEFAULT '{}',  -- e.g. {'grp:finance','u_17'}
+    acl                 TEXT[] NOT NULL DEFAULT '{}',  -- empty means no principal is granted access
     acl_hash            TEXT NOT NULL,                 -- sha256(sorted(unique(acl)))
     pii_detected        BOOLEAN NOT NULL DEFAULT false,
     injection_flagged   BOOLEAN NOT NULL DEFAULT false,
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (tenant_id, source_id, external_source_id)
+    UNIQUE (tenant_id, source_id, external_source_id),
+    UNIQUE (doc_id, tenant_id),
+    FOREIGN KEY (source_id, tenant_id) REFERENCES sources(source_id, tenant_id),
+    CHECK (
+        (classification = 'PUBLIC' AND classification_rank = 0) OR
+        (classification = 'INTERNAL' AND classification_rank = 1) OR
+        (classification = 'CONFIDENTIAL' AND classification_rank = 2) OR
+        (classification = 'RESTRICTED' AND classification_rank = 3)
+    )
 );
 
 -- ─── Document Versions (Immutable Lineage) ─────────────────────────────
 CREATE TABLE document_versions (
-    doc_id              TEXT NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE,
+    doc_id              TEXT NOT NULL,
     version             TEXT NOT NULL,                 -- e.g. 'v7' or source etag hash
     tenant_id           TEXT NOT NULL REFERENCES tenants(tenant_id),
     content_hash        TEXT NOT NULL,                 -- sha256(raw_bytes)
@@ -84,7 +97,9 @@ CREATE TABLE document_versions (
     chunk_count         INT NOT NULL DEFAULT 0,
     source_modified_at  TIMESTAMPTZ,
     indexed_at          TIMESTAMPTZ,
-    PRIMARY KEY (doc_id, version)
+    PRIMARY KEY (doc_id, version),
+    UNIQUE (doc_id, version, tenant_id),
+    FOREIGN KEY (doc_id, tenant_id) REFERENCES documents(doc_id, tenant_id) ON DELETE CASCADE
 );
 ALTER TABLE document_versions ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation_document_versions ON document_versions
@@ -107,7 +122,9 @@ CREATE TABLE ingestion_jobs (
     available_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (tenant_id, idempotency_key)
+    UNIQUE (tenant_id, idempotency_key),
+    FOREIGN KEY (doc_id, version, tenant_id)
+        REFERENCES document_versions(doc_id, version, tenant_id)
 );
 ALTER TABLE ingestion_jobs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation_ingestion_jobs ON ingestion_jobs
@@ -118,7 +135,7 @@ CREATE POLICY tenant_isolation_ingestion_jobs ON ingestion_jobs
 CREATE TABLE chunks (
     chunk_id            TEXT PRIMARY KEY,              -- 'doc_8812#v7#c0002'
     tenant_id           TEXT NOT NULL REFERENCES tenants(tenant_id),
-    doc_id              TEXT NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE,
+    doc_id              TEXT NOT NULL,
     doc_version         TEXT NOT NULL,
     parent_chunk_id     TEXT,                          -- optional for Parent-Child retrieval
     chunk_index         INT NOT NULL,
@@ -131,16 +148,19 @@ CREATE TABLE chunks (
     text                TEXT NOT NULL,
     -- Denormalized security fields for fast pre-filtered search
     acl                 TEXT[] NOT NULL,
-    classification_rank SMALLINT NOT NULL,
+    classification_rank SMALLINT NOT NULL CHECK (classification_rank BETWEEN 0 AND 3),
     -- Optional MVP inline search columns (remove when peeled to Qdrant/OpenSearch)
     embedding_model     TEXT,
-    embedding_dim       INT,
+    embedding_dim       INT CHECK (embedding_dim IS NULL OR embedding_dim = 1024),
     embedding           vector(1024),
     tsv                 tsvector GENERATED ALWAYS AS (
                             setweight(to_tsvector('english', coalesce(section_heading, '')), 'A') ||
                             setweight(to_tsvector('english', coalesce(text, '')), 'B')
                         ) STORED,
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    FOREIGN KEY (doc_id, tenant_id) REFERENCES documents(doc_id, tenant_id) ON DELETE CASCADE,
+    FOREIGN KEY (doc_id, doc_version, tenant_id)
+        REFERENCES document_versions(doc_id, version, tenant_id) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_chunks_tenant_active ON chunks (tenant_id, is_active);
@@ -155,7 +175,7 @@ CREATE INDEX idx_chunks_embedding_hnsw
 -- ─── Immutable Security Audit Events ───────────────────────────────────
 CREATE TABLE audit_events (
     event_id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id           TEXT NOT NULL,
+    tenant_id           TEXT NOT NULL REFERENCES tenants(tenant_id),
     trace_id            TEXT,
     actor_user_id       TEXT NOT NULL,
     event_type          TEXT NOT NULL,                 -- 'QUERY','DOC_READ','ACCESS_DENIED','TOOL_DENIED','EGRESS_BLOCK'
@@ -184,12 +204,15 @@ CREATE POLICY tenant_isolation_audit_events ON audit_events
 
 -- Force RLS even for table owners in application databases.
 ALTER TABLE sources FORCE ROW LEVEL SECURITY;
+ALTER TABLE tenants FORCE ROW LEVEL SECURITY;
 ALTER TABLE documents FORCE ROW LEVEL SECURITY;
 ALTER TABLE document_versions FORCE ROW LEVEL SECURITY;
 ALTER TABLE chunks FORCE ROW LEVEL SECURITY;
 ALTER TABLE ingestion_jobs FORCE ROW LEVEL SECURITY;
 ALTER TABLE audit_events FORCE ROW LEVEL SECURITY;
 ```
+
+Set `app.current_tenant_id` with `SET LOCAL` inside the same transaction as each tenant-scoped operation; never leave tenant state on a pooled connection. The application role must not be a superuser or have `BYPASSRLS`. The `1024` vector dimension is an example and must match the selected embedding model across the column, index, and query encoder. An empty document ACL grants access to nobody.
 
 ---
 
@@ -213,7 +236,7 @@ ALTER TABLE audit_events FORCE ROW LEVEL SECURITY;
   },
   "example_point": {
     "id": "uuid5_of(doc_8812#v7#c0002)",
-    "vector": [0.021, -0.115, 0.083],
+    "vector": "<1024-dimensional float array omitted>",
     "payload": {
       "chunk_id": "doc_8812#v7#c0002",
       "doc_id": "doc_8812",
@@ -229,7 +252,7 @@ ALTER TABLE audit_events FORCE ROW LEVEL SECURITY;
   }
 }
 ```
-*(Qdrant requires UUID/int64 point IDs; use deterministic `uuid5(NAMESPACE_URL, chunk_id)` so upserts remain 100% idempotent!)*
+*This is a conceptual payload example, not a directly executable collection definition. Qdrant requires UUID/int64 point IDs; use deterministic `uuid5(NAMESPACE_URL, chunk_id)` so upserts are idempotent. Replace the vector placeholder with exactly 1,024 floats matching the configured embedding model.*
 
 ---
 
@@ -283,7 +306,7 @@ export type Classification = 'PUBLIC' | 'INTERNAL' | 'CONFIDENTIAL' | 'RESTRICTE
 export interface TenantContext {
   tenantId: string;
   userId: string;
-  groups: string[];              // flattened transitive closure from SCIM
+  groups: string[];              // derived from trusted identity state, never request input
   roles: string[];
   maxClassification: Classification;
   maxClassificationRank: 0 | 1 | 2 | 3;
@@ -317,6 +340,9 @@ export interface CitationRecord {
 export type ChatStreamEvent =
   | { event: 'meta';      data: { traceId: string; standaloneQuery: string; fallback?: string } }
   | { event: 'token';     data: { delta: string } }
-  | { event: 'citations'; data: { citations: CitationRecord[]; strippedInvalidMarkers: string[] } }
+  | { event: 'citations'; data: { citations: CitationRecord[]; validationStatus: 'valid' | 'flagged' } }
+  | { event: 'correction'; data: { reason: 'safety_check_failed' | 'citation_validation_failed'; replacement?: string } }
   | { event: 'done';      data: { finishReason: 'stop' | 'abstention' | 'denied' | 'error'; latencyMs: number } };
 ```
+
+The client must buffer incomplete citation markers and render only IDs present in that request's citation map. A correction event cannot retract text already displayed; buffer the answer or sentence when policy requires validation before release.

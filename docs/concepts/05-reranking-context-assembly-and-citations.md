@@ -31,7 +31,7 @@ BI-ENCODER (used in Branch 1 Vector DB — FAST, indexable):
   Chunk ──▶ [ Transformer ] ──▶ vec_d (1024-d) ─┘
 
 CROSS-ENCODER (used in Reranking — SLOWER, MUCH MORE ACCURATE):
-  [CLS] Query [SEP] Chunk [SEP] ──▶ [ Joint Self-Attention Transformer ] ──▶ relevance logit (0.0 .. 1.0)
+  [CLS] Query [SEP] Chunk [SEP] ──▶ [ Joint Self-Attention Transformer ] ──▶ relevance score (scale is model-specific)
   (Every query token attends directly to every chunk token — catches negation, dates, exceptions!)
 ```
 
@@ -146,7 +146,7 @@ Supporting Chunk:  citation_map["S1"] ──▶ chunk_id: "doc_8812#v6#c0002"
 Original Source:   https://sharepoint/.../Expense-Policy.docx#page=4  (§2.1 Limits · v6)
 ```
 
-### Three Distinct Checks Before Streaming/Finalizing
+### Three Distinct Checks Before Rendering/Finalizing
 
 | Check | What It Catches | How to Implement |
 | --- | --- | --- |
@@ -154,15 +154,15 @@ Original Source:   https://sharepoint/.../Expense-Policy.docx#page=4  (§2.1 Lim
 | **2. Citation Validation** | **Phantom citations** (LLM invents `[S9]` when only `S1..S8` exist!) or dead/misattributed quotes | Parse all `[S#]` tags → verify `id ∈ citation_map` → strip/flag invalid tags; optionally verify quoted substrings appear in source text |
 | **3. Safety / Policy Checks** | Policy violations, leaked sensitive attributes, residual prompt injection | Lightweight classifier / rule gate + audit log |
 
-> **Critical Subtlety (Diagram 2/3, Section I)**: A valid `[S1]` only proves **source S1 was in context** — NOT that the claim accurately represents S1! (e.g., S1 says *"up to 200 EUR"* and the LLM writes *"minimum 200 EUR [S1]"*.) Catch *faithfulness* errors using offline evals + async/sampled NLI or LLM-judge checks in production!
+> **Critical Subtlety (Diagram 2/3, Section I)**: A valid `[S1]` only proves **source S1 was in context** — not that the claim accurately represents it! (e.g., S1 says *"up to 200 EUR"* and the LLM writes *"minimum 200 EUR [S1]"*.) Catch faithfulness errors with offline evaluation and sampled NLI or LLM-judge checks; these checks are not a substitute for deterministic authorization.
 
 ### Streaming UX Trade-Off (SSE / WebSocket)
 - Users expect tokens immediately (**TTFT < 1.2s**).
 - **How to stream safely *and* validate citations**:
-  1. Stream tokens over **Server-Sent Events (SSE)** in real time (`event: token`).
-  2. Render a citation marker only after the marker ID has been verified against the request's citation map.
-  3. Emit a final structured `event: citations` payload containing validated citation records (`title`, `page`, `section`, `excerpt`, `source_url`, `doc_version`) and a `validation_status` flag.
-  4. Never emit a promise of immutability for streamed text: if final faithfulness or safety validation fails, emit an explicit `event: correction` and replace/withhold the answer. For **ultra-regulated** outputs (medical/legal), buffer sentence-by-sentence or the full response before releasing.
+  1. Stream draft text over **Server-Sent Events (SSE)** only if the product accepts that already-delivered text cannot be retracted; otherwise buffer the answer or each sentence until checks pass.
+  2. Buffer incomplete citation markers and render a marker only after its ID is verified against the request's citation map.
+  3. Emit a final structured `event: citations` payload with validated citation records (`title`, `page`, `section`, `excerpt`, `source_url`, `doc_version`) and a validation status.
+  4. If a final safety check fails, emit an explicit correction/withheld event and make the UI replace or suppress the draft. For regulated outputs, buffer sentence-by-sentence or the full response before release.
   5. Render follow-up chips + **thumbs up/down + comment** button tied to `trace_id` (feeds directly back into Diagram 3/3's golden eval set!).
 
 ---

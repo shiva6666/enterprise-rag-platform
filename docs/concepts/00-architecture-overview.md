@@ -56,9 +56,9 @@ Keep these pinned near your desk. Almost every catastrophic enterprise RAG bug i
 
 1. **Five artifacts are never the same thing.** Raw source bytes, extracted text, chunk records, embedding vectors, and search indices have distinct lifecycles. Indices are **disposable and rebuildable**; raw docs + metadata DB are your system of record.
 2. **Identity precedes retrieval.** `user_id`, `tenant_id`, groups, roles, and clearance are resolved *before* any index, cache, or prompt is touched.
-3. **Pre-filter, don't post-filter.** Push `tenant_id` and `acl` predicates directly into *both* vector and keyword queries. Post-filtering starves top-K and risks leaking existence/counts/caches.
+3. **Pre-filter, don't rely on post-filtering.** Push `tenant_id` and `acl` predicates into *both* vector and keyword queries. A final authorization check is still required; post-filtering alone starves top-K and can leak existence, counts, or cached results.
 4. **Defense in depth for ACLs.** Re-check document-level ACLs on the final top-N chunks immediately before prompt assembly (covers propagation lag races).
-5. **Deterministic identity enables idempotency.** `doc_id = hash(source, source_id)` and `chunk_id = doc_id#version#cNNNN`. Retried jobs upsert cleanly — never duplicate.
+5. **Deterministic identity enables idempotency.** `doc_id = hash(tenant_id, source_system, source_id)` and `chunk_id = doc_id#version#cNNNN`. Retried jobs upsert cleanly — never duplicate.
 6. **Embedding model is coupled to the index.** Changing embedding model or vector dimension produces an *incompatible* vector space. Always re-embed into a new index and atomically swap aliases.
 7. **Reranking improves order, never recall.** A cross-encoder can promote candidate #37 to #1, but it cannot invent a chunk that neither dense nor sparse retrieval returned.
 8. **Retrieved content is untrusted DATA, never instructions.** Even authenticated corporate docs can carry indirect prompt injections.
@@ -105,7 +105,7 @@ asks: "What was the EMEA hotel limit in the previous document?"
    ├──▶ Security audit log records: u_17 accessed doc_8812#v6 (ALLOWED)
    ├──▶ Usage ledger bills: embedding/rerank/LLM tokens → tenant t_acme
    └──▶ Tomorrow: grp:finance removed from doc_8812 → ACL fast-path updates DB + both indices
-                  + invalidates Redis cache → next query by u_17 returns 0 chunks from doc_8812
+                  + invalidates affected Redis entries → subsequent queries cannot return chunks no longer authorized for u_17
 ```
 
 ---
