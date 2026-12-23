@@ -3,6 +3,11 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version TEXT PRIMARY KEY,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS tenants (
     tenant_id TEXT PRIMARY KEY,
     display_name TEXT NOT NULL,
@@ -16,7 +21,7 @@ CREATE TABLE IF NOT EXISTS tenants (
 );
 
 CREATE TABLE IF NOT EXISTS sources (
-    source_id TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL,
     tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
     source_system TEXT NOT NULL,
     display_name TEXT NOT NULL,
@@ -24,13 +29,14 @@ CREATE TABLE IF NOT EXISTS sources (
     sync_cursor TEXT,
     last_synced_at TIMESTAMPTZ,
     health_status TEXT NOT NULL DEFAULT 'healthy',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, source_id)
 );
 
 CREATE TABLE IF NOT EXISTS documents (
-    doc_id TEXT PRIMARY KEY,
+    doc_id TEXT NOT NULL,
     tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
-    source_id TEXT NOT NULL REFERENCES sources(source_id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL,
     external_source_id TEXT NOT NULL,
     source_url TEXT,
     title TEXT NOT NULL,
@@ -50,11 +56,29 @@ CREATE TABLE IF NOT EXISTS documents (
     pii_detected BOOLEAN NOT NULL DEFAULT false,
     injection_flagged BOOLEAN NOT NULL DEFAULT false,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (tenant_id, source_id, external_source_id)
+    PRIMARY KEY (tenant_id, doc_id),
+    UNIQUE (tenant_id, source_id, external_source_id),
+    FOREIGN KEY (tenant_id, source_id) REFERENCES sources(tenant_id, source_id) ON DELETE CASCADE
 );
 
+CREATE OR REPLACE FUNCTION set_document_classification_rank()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.classification_rank := CASE NEW.classification
+        WHEN 'PUBLIC' THEN 0 WHEN 'INTERNAL' THEN 1
+        WHEN 'CONFIDENTIAL' THEN 2 WHEN 'RESTRICTED' THEN 3
+    END;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS documents_classification_rank ON documents;
+CREATE TRIGGER documents_classification_rank
+BEFORE INSERT OR UPDATE OF classification ON documents
+FOR EACH ROW EXECUTE FUNCTION set_document_classification_rank();
+
 CREATE TABLE IF NOT EXISTS document_versions (
-    doc_id TEXT NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE,
+    doc_id TEXT NOT NULL,
     version TEXT NOT NULL,
     tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
     content_hash TEXT NOT NULL,
@@ -69,7 +93,8 @@ CREATE TABLE IF NOT EXISTS document_versions (
     chunk_count INTEGER NOT NULL DEFAULT 0,
     source_modified_at TIMESTAMPTZ,
     indexed_at TIMESTAMPTZ,
-    PRIMARY KEY (doc_id, version)
+    PRIMARY KEY (tenant_id, doc_id, version),
+    FOREIGN KEY (tenant_id, doc_id) REFERENCES documents(tenant_id, doc_id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS ingestion_jobs (
@@ -87,13 +112,15 @@ CREATE TABLE IF NOT EXISTS ingestion_jobs (
     available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (tenant_id, idempotency_key)
+    UNIQUE (tenant_id, idempotency_key),
+    FOREIGN KEY (tenant_id, doc_id, version)
+        REFERENCES document_versions(tenant_id, doc_id, version) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS chunks (
-    chunk_id TEXT PRIMARY KEY,
+    chunk_id TEXT NOT NULL,
     tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
-    doc_id TEXT NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE,
+    doc_id TEXT NOT NULL,
     doc_version TEXT NOT NULL,
     parent_chunk_id TEXT,
     chunk_index INTEGER NOT NULL,
@@ -107,13 +134,18 @@ CREATE TABLE IF NOT EXISTS chunks (
     acl TEXT[] NOT NULL,
     classification_rank SMALLINT NOT NULL,
     embedding_model TEXT,
+    embedding_version TEXT,
     embedding_dim INTEGER,
     embedding vector(1024),
     tsv tsvector GENERATED ALWAYS AS (
         setweight(to_tsvector('english', coalesce(section_heading, '')), 'A') ||
         setweight(to_tsvector('english', coalesce(text, '')), 'B')
     ) STORED,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, chunk_id),
+    FOREIGN KEY (tenant_id, doc_id) REFERENCES documents(tenant_id, doc_id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, doc_id, doc_version)
+        REFERENCES document_versions(tenant_id, doc_id, version) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS audit_events (
@@ -138,6 +170,7 @@ CREATE INDEX IF NOT EXISTS idx_chunks_embedding_hnsw
     WITH (m = 16, ef_construction = 128);
 
 ALTER TABLE sources ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE document_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chunks ENABLE ROW LEVEL SECURITY;
@@ -145,6 +178,7 @@ ALTER TABLE ingestion_jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_events ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE sources FORCE ROW LEVEL SECURITY;
+ALTER TABLE tenants FORCE ROW LEVEL SECURITY;
 ALTER TABLE documents FORCE ROW LEVEL SECURITY;
 ALTER TABLE document_versions FORCE ROW LEVEL SECURITY;
 ALTER TABLE chunks FORCE ROW LEVEL SECURITY;
@@ -157,7 +191,7 @@ DECLARE
     policy_name text;
 BEGIN
     FOREACH table_name IN ARRAY ARRAY[
-        'sources', 'documents', 'document_versions',
+        'tenants', 'sources', 'documents', 'document_versions',
         'chunks', 'ingestion_jobs', 'audit_events'
     ]
     LOOP
@@ -179,7 +213,12 @@ END;
 $$;
 
 GRANT USAGE ON SCHEMA public TO rag_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO rag_app;
+GRANT SELECT, INSERT, UPDATE ON tenants TO rag_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON sources, documents, document_versions, chunks, ingestion_jobs TO rag_app;
+GRANT SELECT, INSERT ON audit_events TO rag_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO rag_app;
+
+INSERT INTO schema_migrations (version) VALUES ('001_phase0_core')
+ON CONFLICT (version) DO NOTHING;
 
 COMMIT;

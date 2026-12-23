@@ -16,7 +16,7 @@ The platform is multi-tenant from Day 1, and a single cross-tenant leak (via mis
 ## Decision
 Default to **Shared Index + Enforced Filter (`isolation_tier = 'shared'`)** with **three mandatory defense layers**:
 1. **Application layer**: every tenant-table repository function requires a non-empty, immutable `TenantContext` constructed solely from verified auth claims.
-2. **Database layer**: PostgreSQL `FORCE ROW LEVEL SECURITY` with `USING` + `WITH CHECK` policies on all 6 tenant tables (`sources`, `documents`, `document_versions`, `chunks`, `ingestion_jobs`, `audit_events`). Runtime services connect exclusively as non-superuser `rag_app` (`NOSUPERUSER`, `NOBYPASSRLS`) and set tenant scope via transaction-local `SELECT set_config('app.current_tenant_id', $1, true)`.
+2. **Database layer**: PostgreSQL `FORCE ROW LEVEL SECURITY` with `USING` + `WITH CHECK` policies on all tenant tables, including `tenants`, `sources`, `documents`, `document_versions`, `chunks`, `ingestion_jobs`, and `audit_events`. Runtime services connect exclusively as non-superuser `rag_app` (`NOSUPERUSER`, `NOBYPASSRLS`) and set tenant scope via transaction-local `SELECT set_config('app.current_tenant_id', $1, true)`.
 3. **Retrieval layer**: pre-filter pushdown (`tenant_id`, `acl`, `classification_rank`, active/current version) into *both* dense and sparse branches, plus authoritative DB ACL re-check before prompt assembly.
 
 Hide storage routing behind a `TenantStorageRouter` abstraction so `namespace` and `dedicated` tiers plug in later without modifying business logic.

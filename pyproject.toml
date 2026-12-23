@@ -43,6 +43,12 @@ strict = true
 warn_unused_ignores = true
 namespace_packages = true
 explicit_package_bases = true
+mypy_path = [
+    "packages/contracts/src",
+    "apps/api/src",
+    "services/ingest-worker/src",
+    "services/evals/src",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["packages", "apps", "services"]

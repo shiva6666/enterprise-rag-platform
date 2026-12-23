@@ -47,12 +47,4 @@ class TenantRepository(Protocol):
 
     def get(self, context: TenantContext, *, resource_id: str) -> object | None: ...
 
-    def execute(
-        self,
-        context: TenantContext,
-        sql: str,
-        params: tuple[object, ...] = (),
-    ) -> object: ...
-
-
 __all__ = ["TenantContext", "TenantRepository"]

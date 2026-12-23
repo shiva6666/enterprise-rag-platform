@@ -192,6 +192,5 @@ Go-live then swaps `v1` for `v2`, so users never see a half-updated document.
 ## Security rules to remember
 
 - Set `app.current_tenant_id` inside every transaction, in both the API and the workers.
-- RLS isolates **tenants** only. Queries must still filter `acl` and `classification_rank`.
+- RLS isolates every tenant-owned table, including `tenants`. Queries must still filter `acl` and `classification_rank`.
 - Connect with a role that is not a superuser and has no `BYPASSRLS`.
-- The `tenants` table has no RLS policy in the schema, so restrict access to it in the application or with grants.
