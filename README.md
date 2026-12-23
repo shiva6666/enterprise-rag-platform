@@ -64,3 +64,13 @@ Start with the **Roadmap** to sequence your build, then read the **Concept Guide
 - The examples are not universal sizing targets. Evaluate chunk size, RRF weight, isolation tier, cache TTL, reranker threshold, and service thresholds against your corpus and golden dataset.
 - All identity fields in examples are derived from verified sessions or workload identities. Never accept `tenant_id`, `user_id`, `groups`, or `acl` from an application request body.
 - Numbers labeled as targets are staff-level starting hypotheses, not production guarantees. Record measured baselines and tighten them by tenant tier and workload.
+
+## Local validation
+
+Install every workspace member before running the test suite:
+
+```bash
+uv sync --all-packages
+uv run pytest
+uv lock --check
+```

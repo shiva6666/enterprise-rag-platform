@@ -1,0 +1,63 @@
+[project]
+name = "enterprise-rag-platform"
+version = "0.1.0"
+description = "Multi-tenant, permission-aware Enterprise RAG Platform (monorepo workspace root)"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+
+# Root is a virtual workspace: it coordinates lockfile, tooling, and members,
+# but does NOT install a monolithic package with mixed plane dependencies.
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = [
+    "packages/contracts",
+    "apps/api",
+    "services/ingest-worker",
+    "services/evals",
+]
+
+[tool.uv.sources]
+rag-contracts = { workspace = true }
+rag-api = { workspace = true }
+rag-ingest = { workspace = true }
+rag-evals = { workspace = true }
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = [
+    "packages/contracts/src",
+    "apps/api/src",
+    "services/ingest-worker/src",
+    "services/evals/src",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+warn_unused_ignores = true
+namespace_packages = true
+explicit_package_bases = true
+mypy_path = [
+    "packages/contracts/src",
+    "apps/api/src",
+    "services/ingest-worker/src",
+    "services/evals/src",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["packages", "apps", "services"]
+addopts = "-q --strict-markers"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.8",
+]

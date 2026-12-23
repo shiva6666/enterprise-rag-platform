@@ -1,0 +1,35 @@
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Node / Next.js (Phase 1)
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# Local data / Docker volumes
+data/
+minio_data/
+postgres_data/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+*.swp

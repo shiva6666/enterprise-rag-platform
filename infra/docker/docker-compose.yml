@@ -1,0 +1,103 @@
+name: enterprise-rag-platform
+
+# Local development stack (Phase 0-2).
+# Start from repo root:
+#   docker compose --env-file .env -f infra/docker/docker-compose.yml up -d
+#
+# Security habit: every host port binds strictly to 127.0.0.1 so local
+# Postgres, Redis, S3, and OTel are never exposed on your LAN.
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.1-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-rag_platform}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      RAG_ADMIN_USER: ${RAG_ADMIN_USER:-rag_admin}
+      RAG_ADMIN_PASSWORD: ${RAG_ADMIN_PASSWORD:?set RAG_ADMIN_PASSWORD in .env}
+      RAG_APP_USER: ${RAG_APP_USER:-rag_app}
+      RAG_APP_PASSWORD: ${RAG_APP_PASSWORD:?set RAG_APP_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  seaweedfs:
+    # S3-compatible persistent object store (replaces MinIO after public Docker Hub deprecation).
+    image: chrislusf/seaweedfs:4.59
+    restart: unless-stopped
+    command:
+      - "server"
+      - "-s3"
+      - "-s3.port=8333"
+      - "-s3.config=/etc/seaweedfs/s3.json"
+      - "-filer"
+      - "-filer.port=8888"
+      - "-master.port=9333"
+      - "-volume.port=8080"
+      - "-ip.bind=0.0.0.0"
+      - "-dir=/data"
+    ports:
+      - "127.0.0.1:${SEAWEEDFS_S3_PORT:-8333}:8333"
+      - "127.0.0.1:${SEAWEEDFS_FILER_PORT:-8888}:8888"
+      - "127.0.0.1:${SEAWEEDFS_MASTER_PORT:-9333}:9333"
+    volumes:
+      - seaweedfs_data:/data
+      - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9333/cluster/status >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command:
+      - "redis-server"
+      - "--requirepass"
+      - "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}"
+      - "--appendonly"
+      - "yes"
+      - "--maxmemory-policy"
+      - "noeviction"
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  otel-collector:
+    # Contrib image includes the health_check extension. Note: image is distroless/scratch
+    # (no shell/wget/curl), so verify readiness externally via 127.0.0.1:13133.
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    ports:
+      - "127.0.0.1:${OTEL_GRPC_PORT:-4317}:4317"
+      - "127.0.0.1:${OTEL_HTTP_PORT:-4318}:4318"
+      - "127.0.0.1:${OTEL_HEALTH_PORT:-13133}:13133"
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
+
+volumes:
+  postgres_data:
+  seaweedfs_data:
+  redis_data:
