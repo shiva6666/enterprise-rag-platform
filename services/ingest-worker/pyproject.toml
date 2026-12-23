@@ -1,0 +1,15 @@
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[project]
+name = "rag-ingest"
+version = "0.1.0"
+description = "Plane 1: Offline/async connectors, parsing, chunking, embedding, and reconciliation workers"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "rag-contracts",
+]
+
+[tool.uv.build-backend]
+module-name = "rag_ingest"
