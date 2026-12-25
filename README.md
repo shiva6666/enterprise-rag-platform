@@ -65,12 +65,69 @@ Start with the **Roadmap** to sequence your build, then read the **Concept Guide
 - All identity fields in examples are derived from verified sessions or workload identities. Never accept `tenant_id`, `user_id`, `groups`, or `acl` from an application request body.
 - Numbers labeled as targets are staff-level starting hypotheses, not production guarantees. Record measured baselines and tighten them by tenant tier and workload.
 
-## Local validation
+## Run Phase 0 Locally (Step by Step)
 
-Install every workspace member before running the test suite:
+### Prerequisites
+- Docker + Docker Compose v2+
+- [`uv`](https://docs.astral.sh/uv/) (Python `3.13` is pinned in [`.python-version`](.python-version))
+- `psql` CLI client (used by [`migrations/run.sh`](migrations/run.sh))
 
+### 1. Configure Environment
+```bash
+cp .env.example .env
+```
+> **Port conflict tip**: If `127.0.0.1:6379` is already in use on your machine, update `REDIS_PORT=6380` and the port in `REDIS_URL` inside `.env`.
+
+### 2. Install Workspace Dependencies
 ```bash
 uv sync --all-packages
-uv run pytest
+```
+
+### 3. Start Local Infrastructure
+```bash
+docker compose --env-file .env -f infra/docker/docker-compose.yml up -d
+docker compose --env-file .env -f infra/docker/docker-compose.yml ps
+```
+
+Verify all 4 services are healthy:
+```bash
+# Postgres extensions (vector, pgcrypto) & non-superuser roles (rag_admin, rag_app)
+docker compose --env-file .env -f infra/docker/docker-compose.yml exec postgres \
+  psql -U postgres -d rag_platform -c "\dx" -c "\du"
+
+# SeaweedFS S3 object store cluster status
+curl -fsS http://127.0.0.1:9333/cluster/status
+
+# Redis auth + PING
+docker compose --env-file .env -f infra/docker/docker-compose.yml exec redis \
+  redis-cli PING
+
+# OpenTelemetry collector health
+curl -fsS http://127.0.0.1:13133/
+```
+
+### 4. Apply Database Migrations (Idempotent)
+Runs as `rag_admin` (schema owner) and enforces `FORCE ROW LEVEL SECURITY` on all 7 tenant tables:
+```bash
+bash migrations/run.sh
+```
+*(Re-running is safe — applied versions are tracked in `schema_migrations`.)*
+
+### 5. Run Full Phase 0 Validation Suite
+Load `.env` so the live RLS integration test connects as `rag_app` (`NOSUPERUSER`, `NOBYPASSRLS`):
+```bash
+set -a && source .env && set +a
+uv run pytest -v
+uv run ruff check .
+uv run mypy packages/contracts/src apps/api/src services/ingest-worker/src services/evals/src
 uv lock --check
+```
+
+### Tear Down / Reset
+```bash
+# Stop containers (keep volumes/data)
+docker compose --env-file .env -f infra/docker/docker-compose.yml down
+
+# Full wipe (deletes DB/S3/Redis data and re-runs postgres/init/01-init-roles.sh on next up)
+docker compose --env-file .env -f infra/docker/docker-compose.yml down -v
 ```

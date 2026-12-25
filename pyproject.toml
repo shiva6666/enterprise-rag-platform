@@ -13,7 +13,6 @@ package = false
 [tool.uv.workspace]
 members = [
     "packages/contracts",
-    "packages/db",
     "apps/api",
     "services/ingest-worker",
     "services/evals",
@@ -21,7 +20,6 @@ members = [
 
 [tool.uv.sources]
 rag-contracts = { workspace = true }
-rag-db = { workspace = true }
 rag-api = { workspace = true }
 rag-ingest = { workspace = true }
 rag-evals = { workspace = true }
@@ -40,7 +38,6 @@ target-version = "py313"
 line-length = 100
 src = [
     "packages/contracts/src",
-    "packages/db/src",
     "apps/api/src",
     "services/ingest-worker/src",
     "services/evals/src",
