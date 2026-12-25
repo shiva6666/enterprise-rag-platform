@@ -74,7 +74,7 @@ $$;
 
 DROP TRIGGER IF EXISTS documents_classification_rank ON documents;
 CREATE TRIGGER documents_classification_rank
-BEFORE INSERT OR UPDATE OF classification ON documents
+BEFORE INSERT OR UPDATE ON documents
 FOR EACH ROW EXECUTE FUNCTION set_document_classification_rank();
 
 CREATE TABLE IF NOT EXISTS document_versions (
@@ -147,6 +147,53 @@ CREATE TABLE IF NOT EXISTS chunks (
     FOREIGN KEY (tenant_id, doc_id, doc_version)
         REFERENCES document_versions(tenant_id, doc_id, version) ON DELETE CASCADE
 );
+
+CREATE OR REPLACE FUNCTION sync_chunk_security_fields()
+RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    parent_acl TEXT[];
+    parent_classification_rank SMALLINT;
+BEGIN
+    SELECT d.acl, d.classification_rank
+      INTO parent_acl, parent_classification_rank
+      FROM documents AS d
+     WHERE d.tenant_id = NEW.tenant_id
+       AND d.doc_id = NEW.doc_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'document % does not exist for tenant %', NEW.doc_id, NEW.tenant_id;
+    END IF;
+
+    NEW.acl := parent_acl;
+    NEW.classification_rank := parent_classification_rank;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS chunks_security_fields ON chunks;
+CREATE TRIGGER chunks_security_fields
+BEFORE INSERT OR UPDATE ON chunks
+FOR EACH ROW EXECUTE FUNCTION sync_chunk_security_fields();
+
+CREATE OR REPLACE FUNCTION propagate_document_security_fields()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.acl IS DISTINCT FROM OLD.acl
+       OR NEW.classification_rank IS DISTINCT FROM OLD.classification_rank THEN
+        UPDATE chunks
+           SET acl = NEW.acl,
+               classification_rank = NEW.classification_rank
+         WHERE tenant_id = NEW.tenant_id
+           AND doc_id = NEW.doc_id;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS documents_security_fields ON documents;
+CREATE TRIGGER documents_security_fields
+AFTER UPDATE OF acl, classification, classification_rank ON documents
+FOR EACH ROW EXECUTE FUNCTION propagate_document_security_fields();
 
 CREATE TABLE IF NOT EXISTS audit_events (
     event_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

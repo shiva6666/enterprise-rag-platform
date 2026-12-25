@@ -100,6 +100,8 @@ def test_cross_tenant_document_isolation_and_rls_hygiene() -> None:
             bad_ctx: Any = None
             with pytest.raises(TypeError, match="TenantContext"):
                 repository.list(bad_ctx)
+            with pytest.raises(TypeError, match="TenantContext"):
+                repository.execute(bad_ctx, "DELETE FROM documents")
 
             # 3. Connection reuse hygiene: no tenant setting bleeds past transaction exit,
             #    and an unscoped query fails closed (0 rows).
@@ -121,5 +123,61 @@ def test_cross_tenant_document_isolation_and_rls_hygiene() -> None:
                     ) VALUES ('doc-evil', 'phase0-b', 'phase0-source-b', 'evil', 'Evil', 'h')
                     """
                 )
+
+        # 5. Chunk security fields are derived from the parent document and
+        # existing chunks are updated when document ACL/classification changes.
+        with psycopg.connect(admin_url) as connection, connection.transaction():
+            connection.execute(
+                "SELECT set_config('app.current_tenant_id', %s, true)",
+                ("phase0-a",),
+            )
+            connection.execute(
+                """
+                INSERT INTO document_versions (
+                    tenant_id, doc_id, version, content_hash, mime_type,
+                    byte_size, raw_object_uri, status
+                ) VALUES (
+                    'phase0-a', 'doc-phase0-a', 'v1', 'content-hash',
+                    'text/plain', 1, 's3://phase0-a/doc-phase0-a/v1/raw', 'INDEXED'
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO chunks (
+                    chunk_id, tenant_id, doc_id, doc_version, chunk_index,
+                    token_count, text, acl, classification_rank
+                ) VALUES (
+                    'doc-phase0-a#v1#c0000', 'phase0-a', 'doc-phase0-a',
+                    'v1', 0, 1, 'text', ARRAY['grp:wrong'], 3
+                )
+                """
+            )
+            derived = connection.execute(
+                "SELECT acl, classification_rank FROM chunks WHERE chunk_id = %s",
+                ("doc-phase0-a#v1#c0000",),
+            ).fetchone()
+            assert derived == ([], 1)
+
+            connection.execute(
+                """
+                UPDATE documents
+                   SET acl = ARRAY['grp:eng'], classification = 'RESTRICTED'
+                 WHERE tenant_id = 'phase0-a' AND doc_id = 'doc-phase0-a'
+                """
+            )
+            propagated = connection.execute(
+                "SELECT acl, classification_rank FROM chunks WHERE chunk_id = %s",
+                ("doc-phase0-a#v1#c0000",),
+            ).fetchone()
+            assert propagated == (["grp:eng"], 3)
+
+            connection.execute(
+                """
+                UPDATE documents
+                   SET acl = '{}', classification = 'INTERNAL'
+                 WHERE tenant_id = 'phase0-a' AND doc_id = 'doc-phase0-a'
+                """
+            )
     finally:
         _delete_test_tenants(admin_url, tenant_ids)

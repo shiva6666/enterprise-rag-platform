@@ -67,60 +67,127 @@ Start with the **Roadmap** to sequence your build, then read the **Concept Guide
 
 ## Run Phase 0 Locally (Step by Step)
 
+This section is the reproducible Phase 0 bootstrap. It starts the local dependencies, applies the tenant-safe database schema, and runs the contract, repository, lint, type, and lockfile checks.
+
 ### Prerequisites
 - Docker + Docker Compose v2+
-- [`uv`](https://docs.astral.sh/uv/) (Python `3.13` is pinned in [`.python-version`](.python-version))
-- `psql` CLI client (used by [`migrations/run.sh`](migrations/run.sh))
+- [`uv`](https://docs.astral.sh/uv/) (Python `3.14` is the default development interpreter; Python `3.13` and `3.14` are supported)
+- Python 3.13 or 3.14 available to `uv` (the repository pins the default through [`.python-version`](.python-version))
+- `psql` CLI client (used by [`migrations/run.sh`](migrations/run.sh)); it is also available inside the Postgres container
+- `curl` and `redis-cli` for the optional manual checks
 
-### 1. Configure Environment
+Check the tools before starting:
+```bash
+docker --version
+docker compose version
+uv --version
+python3 --version
+psql --version
+```
+
+### 1. Clone and select the repository
+
+Run all commands from the repository root:
+```bash
+cd /home/shiv/workspace/enterprise-rag-platform
+git switch main
+```
+
+If you are intentionally working from another branch, keep it checked out; the setup commands are branch-independent.
+
+### 2. Configure the environment
 ```bash
 cp .env.example .env
 ```
-> **Port conflict tip**: If `127.0.0.1:6379` is already in use on your machine, update `REDIS_PORT=6380` and the port in `REDIS_URL` inside `.env`.
 
-### 2. Install Workspace Dependencies
+Review the generated values before starting services. The local defaults are safe for development, but replace them for any shared machine:
 ```bash
+sed -n '1,220p' .env
+```
+
+> **Port conflict tip**: If `127.0.0.1:6379` is already in use, change both `REDIS_PORT=6380` and the host port in `REDIS_URL` inside `.env`. The URL must continue to use the host port (`6380`), while the Compose container still listens on Redis port `6379` internally.
+
+### 3. Create or repair the Python environment
+
+The workspace environment is created and managed by `uv`:
+```bash
+uv venv --python 3.14
 uv sync --all-packages
 ```
 
-### 3. Start Local Infrastructure
+If an older or broken environment is already present, recreate only the repository-local environment and sync again:
+```bash
+rm -rf .venv
+uv venv --python 3.14
+uv sync --all-packages
+```
+
+Confirm the interpreter and workspace packages:
+```bash
+./.venv/bin/python --version
+./.venv/bin/uv pip list
+```
+
+### 4. Start local infrastructure
+
+Start the four Phase 0 services in the background:
 ```bash
 docker compose --env-file .env -f infra/docker/docker-compose.yml up -d
 docker compose --env-file .env -f infra/docker/docker-compose.yml ps
 ```
 
-Verify all 4 services are healthy:
+Wait until Postgres, SeaweedFS, and Redis report `healthy`. The OpenTelemetry collector exposes an HTTP health endpoint but does not report a Docker health status in this Compose file.
+
+The stack is deliberately bound to `127.0.0.1`; it is not intended to be reachable from the LAN.
+
+### 5. Run the Phase 0 infrastructure health check
+
+The helper performs the same checks every time: Compose status, Postgres extensions and roles, applied migrations, SeaweedFS, Redis authentication, and the OTel health endpoint.
 ```bash
-# Postgres extensions (vector, pgcrypto) & non-superuser roles (rag_admin, rag_app)
-docker compose --env-file .env -f infra/docker/docker-compose.yml exec postgres \
-  psql -U postgres -d rag_platform -c "\dx" -c "\du"
-
-# SeaweedFS S3 object store cluster status
-curl -fsS http://127.0.0.1:9333/cluster/status
-
-# Redis auth + PING
-docker compose --env-file .env -f infra/docker/docker-compose.yml exec redis \
-  redis-cli PING
-
-# OpenTelemetry collector health
-curl -fsS http://127.0.0.1:13133/
+./scripts/phase0_healthcheck.sh
 ```
 
-### 4. Apply Database Migrations (Idempotent)
-Runs as `rag_admin` (schema owner) and enforces `FORCE ROW LEVEL SECURITY` on all 7 tenant tables:
+If you used a non-default port through a one-off shell override, preserve it when calling the script, for example `REDIS_PORT=6380 ./scripts/phase0_healthcheck.sh`.
+
+### 6. Apply database migrations
+
+Run the migration as `rag_admin` (the schema owner). It creates the seven tenant-scoped tables, enables and forces RLS, creates tenant policies, and keeps document security fields synchronized into chunks:
 ```bash
 bash migrations/run.sh
 ```
-*(Re-running is safe — applied versions are tracked in `schema_migrations`.)*
 
-### 5. Run Full Phase 0 Validation Suite
-Load `.env` so the live RLS integration test connects as `rag_app` (`NOSUPERUSER`, `NOBYPASSRLS`):
+Re-running is safe: applied versions are tracked in `schema_migrations`. To inspect the result:
 ```bash
-set -a && source .env && set +a
-uv run pytest -v
-uv run ruff check .
-uv run mypy packages/contracts/src apps/api/src services/ingest-worker/src services/evals/src
-uv lock --check
+docker compose --env-file .env -f infra/docker/docker-compose.yml exec postgres \
+  psql -U postgres -d rag_platform -c \
+  "SELECT version, applied_at FROM schema_migrations ORDER BY version;"
+```
+
+### 7. Run the full Phase 0 validation suite
+
+Load `.env` into the shell so the live RLS integration test connects as `rag_app`, which is `NOSUPERUSER` and `NOBYPASSRLS`:
+```bash
+set -a
+source .env
+set +a
+
+./.venv/bin/uv run pytest -v
+./.venv/bin/uv run ruff check .
+MYPYPATH=packages/contracts/src ./.venv/bin/uv run mypy \
+  packages/contracts/src/rag_contracts apps/api/src/rag_api \
+  services/ingest-worker/src/rag_ingest services/evals/src/rag_evals
+./.venv/bin/uv lock --check
+```
+
+Expected results are all tests passing, no Ruff findings, no mypy findings, and `uv lock --check` completing without changes. The tests cover deterministic contract IDs and envelopes, tenant context behavior, and the PostgreSQL RLS repository integration.
+
+### 8. Inspect or stop the stack
+
+Useful diagnostics:
+```bash
+docker compose --env-file .env -f infra/docker/docker-compose.yml logs --tail=100 postgres
+docker compose --env-file .env -f infra/docker/docker-compose.yml logs --tail=100 redis
+docker compose --env-file .env -f infra/docker/docker-compose.yml ps
 ```
 
 ### Tear Down / Reset
@@ -128,6 +195,15 @@ uv lock --check
 # Stop containers (keep volumes/data)
 docker compose --env-file .env -f infra/docker/docker-compose.yml down
 
-# Full wipe (deletes DB/S3/Redis data and re-runs postgres/init/01-init-roles.sh on next up)
+# Full wipe (deletes local DB/object-store/Redis data and re-runs postgres/init/01-init-roles.sh on next up)
+# Use this only when you explicitly want a clean local Phase 0 database.
 docker compose --env-file .env -f infra/docker/docker-compose.yml down -v
 ```
+
+### Common fixes
+
+- **`uv sync` says a package is not a workspace member:** ensure the package is listed in the root `tool.uv.workspace.members` and run `./.venv/bin/uv sync --all-packages` from the repository root.
+- **`ModuleNotFoundError: rag_contracts...`:** run `./.venv/bin/uv sync --all-packages`; the API declares the local `rag-contracts` workspace dependency.
+- **Broken `.venv`:** remove only `.venv`, recreate it with `uv venv --python 3.14`, then run `uv sync --all-packages`.
+- **Redis port collision:** update `REDIS_PORT` and the host port in `REDIS_URL` in `.env`, then recreate the Redis service with `docker compose --env-file .env -f infra/docker/docker-compose.yml up -d redis`.
+- **Migration connection failure:** verify Postgres is healthy with `docker compose --env-file .env -f infra/docker/docker-compose.yml ps`, then rerun `bash migrations/run.sh`.

@@ -25,7 +25,7 @@ CREATE TABLE tenants (
 
 -- ─── Data Sources & Sync Cursors ───────────────────────────────────────
 CREATE TABLE sources (
-    source_id           TEXT PRIMARY KEY,              -- internal connector instance ID
+    source_id           TEXT NOT NULL,                 -- internal connector instance ID
     tenant_id           TEXT NOT NULL REFERENCES tenants(tenant_id),
     source_system       TEXT NOT NULL,                 -- 'sharepoint' | 'gdrive' | 'confluence' | 'upload'
     display_name        TEXT NOT NULL,
@@ -33,7 +33,8 @@ CREATE TABLE sources (
     sync_cursor         TEXT,                          -- opaque deltaToken / watermark
     last_synced_at      TIMESTAMPTZ,
     health_status       TEXT NOT NULL DEFAULT 'healthy',
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, source_id)
 );
 ALTER TABLE sources ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation_sources ON sources
@@ -42,9 +43,9 @@ CREATE POLICY tenant_isolation_sources ON sources
 
 -- ─── Documents (Logical Entity) ────────────────────────────────────────
 CREATE TABLE documents (
-    doc_id              TEXT PRIMARY KEY,              -- deterministic: 'doc_' || left(sha256(tenant|source|external_id), 16)
+    doc_id              TEXT NOT NULL,                 -- deterministic: 'doc_' || left(sha256(tenant|source|external_id), 16)
     tenant_id           TEXT NOT NULL REFERENCES tenants(tenant_id),
-    source_id           TEXT NOT NULL REFERENCES sources(source_id),
+    source_id           TEXT NOT NULL,
     external_source_id  TEXT NOT NULL,                 -- source system's own immutable ID
     source_url          TEXT,
     title               TEXT NOT NULL,
@@ -64,12 +65,14 @@ CREATE TABLE documents (
     pii_detected        BOOLEAN NOT NULL DEFAULT false,
     injection_flagged   BOOLEAN NOT NULL DEFAULT false,
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (tenant_id, source_id, external_source_id)
+    PRIMARY KEY (tenant_id, doc_id),
+    UNIQUE (tenant_id, source_id, external_source_id),
+    FOREIGN KEY (tenant_id, source_id) REFERENCES sources(tenant_id, source_id)
 );
 
 -- ─── Document Versions (Immutable Lineage) ─────────────────────────────
 CREATE TABLE document_versions (
-    doc_id              TEXT NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE,
+    doc_id              TEXT NOT NULL,
     version             TEXT NOT NULL,                 -- e.g. 'v7' or source etag hash
     tenant_id           TEXT NOT NULL REFERENCES tenants(tenant_id),
     content_hash        TEXT NOT NULL,                 -- sha256(raw_bytes)
@@ -84,7 +87,8 @@ CREATE TABLE document_versions (
     chunk_count         INT NOT NULL DEFAULT 0,
     source_modified_at  TIMESTAMPTZ,
     indexed_at          TIMESTAMPTZ,
-    PRIMARY KEY (doc_id, version)
+    PRIMARY KEY (tenant_id, doc_id, version),
+    FOREIGN KEY (tenant_id, doc_id) REFERENCES documents(tenant_id, doc_id) ON DELETE CASCADE
 );
 ALTER TABLE document_versions ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation_document_versions ON document_versions
@@ -107,7 +111,9 @@ CREATE TABLE ingestion_jobs (
     available_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (tenant_id, idempotency_key)
+    UNIQUE (tenant_id, idempotency_key),
+    FOREIGN KEY (tenant_id, doc_id, version)
+        REFERENCES document_versions(tenant_id, doc_id, version) ON DELETE CASCADE
 );
 ALTER TABLE ingestion_jobs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation_ingestion_jobs ON ingestion_jobs
@@ -116,9 +122,9 @@ CREATE POLICY tenant_isolation_ingestion_jobs ON ingestion_jobs
 
 -- ─── Chunks (Deterministic IDs, Derived Vectors Optional Here) ─────────
 CREATE TABLE chunks (
-    chunk_id            TEXT PRIMARY KEY,              -- 'doc_8812#v7#c0002'
+    chunk_id            TEXT NOT NULL,                 -- 'doc_8812#v7#c0002'
     tenant_id           TEXT NOT NULL REFERENCES tenants(tenant_id),
-    doc_id              TEXT NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE,
+    doc_id              TEXT NOT NULL,
     doc_version         TEXT NOT NULL,
     parent_chunk_id     TEXT,                          -- optional for Parent-Child retrieval
     chunk_index         INT NOT NULL,
@@ -134,13 +140,18 @@ CREATE TABLE chunks (
     classification_rank SMALLINT NOT NULL,
     -- Optional MVP inline search columns (remove when peeled to Qdrant/OpenSearch)
     embedding_model     TEXT,
+    embedding_version   TEXT,
     embedding_dim       INT,
     embedding           vector(1024),
     tsv                 tsvector GENERATED ALWAYS AS (
                             setweight(to_tsvector('english', coalesce(section_heading, '')), 'A') ||
                             setweight(to_tsvector('english', coalesce(text, '')), 'B')
                         ) STORED,
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, chunk_id),
+    FOREIGN KEY (tenant_id, doc_id) REFERENCES documents(tenant_id, doc_id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, doc_id, doc_version)
+        REFERENCES document_versions(tenant_id, doc_id, version) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_chunks_tenant_active ON chunks (tenant_id, is_active);
@@ -155,7 +166,7 @@ CREATE INDEX idx_chunks_embedding_hnsw
 -- ─── Immutable Security Audit Events ───────────────────────────────────
 CREATE TABLE audit_events (
     event_id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id           TEXT NOT NULL,
+    tenant_id           TEXT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
     trace_id            TEXT,
     actor_user_id       TEXT NOT NULL,
     event_type          TEXT NOT NULL,                 -- 'QUERY','DOC_READ','ACCESS_DENIED','TOOL_DENIED','EGRESS_BLOCK'
@@ -184,6 +195,7 @@ CREATE POLICY tenant_isolation_audit_events ON audit_events
 
 -- Force RLS even for table owners in application databases.
 ALTER TABLE sources FORCE ROW LEVEL SECURITY;
+ALTER TABLE tenants FORCE ROW LEVEL SECURITY;
 ALTER TABLE documents FORCE ROW LEVEL SECURITY;
 ALTER TABLE document_versions FORCE ROW LEVEL SECURITY;
 ALTER TABLE chunks FORCE ROW LEVEL SECURITY;

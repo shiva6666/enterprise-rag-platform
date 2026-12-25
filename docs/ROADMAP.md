@@ -68,12 +68,19 @@ The reference diagrams are intentionally vendor-neutral. Start with minimal movi
 
 - **Read first**: [`00-architecture-overview.md`](concepts/00-architecture-overview.md), [`templates/schemas.md`](templates/schemas.md), [`templates/adr-template.md`](templates/adr-template.md)
 - **Deliverables**:
-  - [ ] Monorepo structure: `apps/web`, `apps/api`, `services/ingest-worker`, `services/evals`, `packages/contracts`, `infra/docker`
-  - [ ] `docker-compose.yml` bringing up Postgres (`pgvector`), MinIO (S3), Redis, and OpenTelemetry collector (+ optional OpenSearch & Phoenix/Langfuse)
-  - [ ] Initial ADRs completed: Vector store, Tenant isolation model (start with shared index + enforced filter wrapper), Fusion algorithm (RRF), Embedding model + dim, Chunking baseline
-  - [ ] Database migrations for `tenants`, `sources`, `documents`, `document_versions`, `chunks`, `ingestion_jobs`, `audit_events`
-  - [ ] Repository/data-access layer wrapper that **requires** `TenantContext` on every read/write method (compile-time enforcement — impossible to forget `tenant_id`)
-- **Exit Gate**: `docker compose up` + migrations + healthcheck tests pass; a unit test proves querying without `TenantContext` fails loudly.
+  - [x] Monorepo structure: `apps/web`, `apps/api`, `services/ingest-worker`, `services/evals`, `packages/contracts`, `infra/docker`
+  - [x] `docker-compose.yml` bringing up Postgres (`pgvector`), SeaweedFS (S3-compatible object storage), Redis, and OpenTelemetry collector
+  - [x] Initial ADRs completed: Vector store, Tenant isolation model (start with shared index + enforced filter wrapper), Fusion algorithm (RRF), Embedding model + dim, Chunking baseline
+  - [x] Database migration for `tenants`, `sources`, `documents`, `document_versions`, `chunks`, `ingestion_jobs`, `audit_events`, including RLS, tenant policies, and security-field propagation
+  - [x] Repository/data-access layer wrapper that **requires** `TenantContext` on every read/write method
+- **Exit Gate**: [x] `docker compose up` + migrations + healthcheck tests pass; tests prove querying without `TenantContext` fails loudly.
+
+**Phase 0 implementation notes:**
+
+- The supported local interpreter range is Python 3.13–3.14; Python 3.14 is the default selected by [`.python-version`](../.python-version).
+- Deterministic identifiers, ACL hashes, metadata envelopes, chunk records, citation records, and tenant context live in [`packages/contracts`](../packages/contracts).
+- The API repository wrapper applies `SET LOCAL app.current_tenant_id` and `SET LOCAL app.current_user_id` inside every tenant transaction, with ACL pre-filtering using the user plus group principals.
+- Run the complete setup and validation flow in [`README.md`](../README.md#run-phase-0-locally-step-by-step).
 
 ---
 

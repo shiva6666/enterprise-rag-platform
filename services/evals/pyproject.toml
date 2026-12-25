@@ -6,7 +6,7 @@ build-backend = "uv_build"
 name = "rag-evals"
 version = "0.1.0"
 description = "Plane 3: Golden datasets, retrieval/generation metrics, and CI regression gate"
-requires-python = ">=3.13,<3.14"
+requires-python = ">=3.13"
 dependencies = [
     "rag-contracts",
 ]

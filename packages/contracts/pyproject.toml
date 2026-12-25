@@ -6,7 +6,7 @@ build-backend = "uv_build"
 name = "rag-contracts"
 version = "0.1.0"
 description = "Shared domain contracts and invariants across all RAG planes (zero infra/ML dependencies)"
-requires-python = ">=3.13,<3.14"
+requires-python = ">=3.13"
 dependencies = []
 
 [tool.uv.build-backend]

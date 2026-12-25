@@ -35,7 +35,12 @@ class TenantScopedRepository:
                 ORDER BY updated_at DESC
                 LIMIT %s OFFSET %s
                 """,
-                (context.max_classification_rank, list(context.groups), limit, offset),
+                (
+                    context.max_classification_rank,
+                    list(context.effective_principals),
+                    limit,
+                    offset,
+                ),
             ).fetchall()
             return [self._document_row(row) for row in rows]
 
@@ -49,11 +54,21 @@ class TenantScopedRepository:
                   AND classification_rank <= %s
                   AND (cardinality(acl) = 0 OR acl && %s::text[])
                 """,
-                (resource_id, context.max_classification_rank, list(context.groups)),
+                (resource_id, context.max_classification_rank, list(context.effective_principals)),
             ).fetchone()
             if row is None:
                 return None
             return self._document_row(row)
+
+    def execute(
+        self,
+        context: TenantContext,
+        statement: str,
+        params: Sequence[Any] = (),
+    ) -> int:
+        """Execute a tenant-scoped write and return the affected-row count."""
+        with self._tenant_transaction(context):
+            return self._connection.execute(statement, params).rowcount
 
     @staticmethod
     def _document_row(row: tuple[Any, ...]) -> dict[str, Any]:
