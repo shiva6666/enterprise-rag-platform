@@ -1,4 +1,5 @@
 import os
+from typing import Any
 
 import psycopg
 import pytest
@@ -7,52 +8,118 @@ from rag_api import TenantScopedRepository
 from rag_contracts import TenantContext
 
 
-def test_cross_tenant_document_read_is_rejected_by_rls() -> None:
-    database_url = os.getenv("DATABASE_URL_APP")
-    admin_url = os.getenv("DATABASE_URL_ADMIN")
-    if database_url is None or admin_url is None:
-        pytest.fail(
-            "DATABASE_URL_APP and DATABASE_URL_ADMIN must be configured for the tenant isolation test"
-        )
-
+def _delete_test_tenants(admin_url: str, tenant_ids: tuple[str, ...]) -> None:
+    # FORCE RLS applies even to non-superuser owner `rag_admin`, so scope each delete.
     with psycopg.connect(admin_url) as connection:
-        connection.execute("DELETE FROM tenants WHERE tenant_id IN ('phase0-a', 'phase0-b')")
+        for tenant_id in tenant_ids:
+            with connection.transaction():
+                connection.execute(
+                    "SELECT set_config('app.current_tenant_id', %s, true)",
+                    (tenant_id,),
+                )
+                connection.execute("DELETE FROM tenants WHERE tenant_id = %s", (tenant_id,))
+
+
+def _seed_tenant_doc(
+    admin_url: str,
+    *,
+    tenant_id: str,
+    source_id: str,
+    doc_id: str,
+    external_source_id: str,
+    title: str,
+) -> None:
+    with psycopg.connect(admin_url) as connection, connection.transaction():
         connection.execute(
-            "INSERT INTO tenants (tenant_id, display_name) VALUES (%s, %s), (%s, %s)",
-            ("phase0-a", "Phase 0 A", "phase0-b", "Phase 0 B"),
+            "SELECT set_config('app.current_tenant_id', %s, true)",
+            (tenant_id,),
+        )
+        connection.execute(
+            "INSERT INTO tenants (tenant_id, display_name) VALUES (%s, %s)",
+            (tenant_id, f"Display {tenant_id}"),
         )
         connection.execute(
             """
             INSERT INTO sources (
                 source_id, tenant_id, source_system, display_name, secret_ref
-            ) VALUES (%s, %s, %s, %s, %s), (%s, %s, %s, %s, %s)
+            ) VALUES (%s, %s, %s, %s, %s)
             """,
-            (
-                "phase0-source-a", "phase0-a", "upload", "Phase 0 A", "vault/test-a",
-                "phase0-source-b", "phase0-b", "upload", "Phase 0 B", "vault/test-b",
-            ),
+            (source_id, tenant_id, "upload", f"Source {tenant_id}", f"vault/{tenant_id}"),
         )
         connection.execute(
             """
             INSERT INTO documents (
                 doc_id, tenant_id, source_id, external_source_id, title, acl_hash
-            ) VALUES (%s, %s, %s, %s, %s, %s), (%s, %s, %s, %s, %s, %s)
+            ) VALUES (%s, %s, %s, %s, %s, %s)
             """,
-            (
-                "doc-phase0-a", "phase0-a", "phase0-source-a", "a", "A", "hash-a",
-                "doc-phase0-b", "phase0-b", "phase0-source-b", "b", "B", "hash-b",
-            ),
+            (doc_id, tenant_id, source_id, external_source_id, title, f"hash-{tenant_id}"),
         )
-        connection.commit()
+
+
+def test_cross_tenant_document_isolation_and_rls_hygiene() -> None:
+    database_url = os.getenv("DATABASE_URL_APP")
+    admin_url = os.getenv("DATABASE_URL_ADMIN")
+    if database_url is None or admin_url is None:
+        pytest.fail(
+            "DATABASE_URL_APP and DATABASE_URL_ADMIN must be configured "
+            "for the tenant isolation test"
+        )
+
+    tenant_ids = ("phase0-a", "phase0-b")
+    _delete_test_tenants(admin_url, tenant_ids)
+    _seed_tenant_doc(
+        admin_url,
+        tenant_id="phase0-a",
+        source_id="phase0-source-a",
+        doc_id="doc-phase0-a",
+        external_source_id="a",
+        title="A",
+    )
+    _seed_tenant_doc(
+        admin_url,
+        tenant_id="phase0-b",
+        source_id="phase0-source-b",
+        doc_id="doc-phase0-b",
+        external_source_id="b",
+        title="B",
+    )
 
     try:
         with psycopg.connect(database_url) as connection:
             repository = TenantScopedRepository(connection)
             tenant_a = TenantContext(tenant_id="phase0-a", user_id="tester")
             tenant_b = TenantContext(tenant_id="phase0-b", user_id="tester")
+
+            # 1. Cross-tenant get/list strictly isolated by RLS.
             assert repository.get(tenant_a, resource_id="doc-phase0-a") is not None
             assert repository.get(tenant_b, resource_id="doc-phase0-a") is None
+            assert [d["doc_id"] for d in repository.list(tenant_a)] == ["doc-phase0-a"]
+            assert [d["doc_id"] for d in repository.list(tenant_b)] == ["doc-phase0-b"]
+
+            # 2. Missing TenantContext fails loudly.
+            bad_ctx: Any = None
+            with pytest.raises(TypeError, match="TenantContext"):
+                repository.list(bad_ctx)
+
+            # 3. Connection reuse hygiene: no tenant setting bleeds past transaction exit,
+            #    and an unscoped query fails closed (0 rows).
+            row = connection.execute(
+                "SELECT current_setting('app.current_tenant_id', true)"
+            ).fetchone()
+            assert row is not None and row[0] in (None, "")
+            assert connection.execute("SELECT doc_id FROM documents").fetchall() == []
+
+            # 4. WITH CHECK rejects cross-tenant INSERT even on the app connection.
+            with (
+                pytest.raises(psycopg.errors.InsufficientPrivilege),
+                repository._tenant_transaction(tenant_a),
+            ):
+                connection.execute(
+                    """
+                    INSERT INTO documents (
+                        doc_id, tenant_id, source_id, external_source_id, title, acl_hash
+                    ) VALUES ('doc-evil', 'phase0-b', 'phase0-source-b', 'evil', 'Evil', 'h')
+                    """
+                )
     finally:
-        with psycopg.connect(admin_url) as connection:
-            connection.execute("DELETE FROM tenants WHERE tenant_id IN ('phase0-a', 'phase0-b')")
-            connection.commit()
+        _delete_test_tenants(admin_url, tenant_ids)
