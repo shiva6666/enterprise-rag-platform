@@ -4,47 +4,38 @@ Boundary rule: this package must stay dependency-light and never import
 web frameworks, database drivers, vector SDKs, or ML/OCR libraries.
 """
 
-from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import Protocol
+from rag_contracts.envelope import (
+    ChunkRecord,
+    CitationRecord,
+    DocumentStatus,
+    MetadataEnvelope,
+)
+from rag_contracts.ids import (
+    canonicalize_acl,
+    compute_acl_hash,
+    compute_content_hash,
+    make_chunk_id,
+    make_doc_id,
+)
+from rag_contracts.tenant import (
+    CLASSIFICATION_RANK,
+    Classification,
+    TenantContext,
+    classification_to_rank,
+)
 
-
-@dataclass(frozen=True, slots=True)
-class TenantContext:
-    """Immutable tenant scope derived only from verified identity claims."""
-
-    tenant_id: str
-    user_id: str
-    groups: tuple[str, ...] = ()
-    max_classification_rank: int = 1
-
-    def __post_init__(self) -> None:
-        if not self.tenant_id.strip():
-            raise ValueError("tenant_id must be non-empty")
-        if not self.user_id.strip():
-            raise ValueError("user_id must be non-empty")
-        if not 0 <= self.max_classification_rank <= 3:
-            raise ValueError("max_classification_rank must be between 0 and 3")
-        object.__setattr__(self, "tenant_id", self.tenant_id.strip())
-        object.__setattr__(self, "user_id", self.user_id.strip())
-        object.__setattr__(
-            self,
-            "groups",
-            tuple(dict.fromkeys(group.strip() for group in self.groups if group.strip())),
-        )
-
-
-class TenantRepository(Protocol):
-    """Compile-time boundary: tenant-aware operations require TenantContext."""
-
-    def list(
-        self,
-        context: TenantContext,
-        *,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> Sequence[object]: ...
-
-    def get(self, context: TenantContext, *, resource_id: str) -> object | None: ...
-
-__all__ = ["TenantContext", "TenantRepository"]
+__all__ = [
+    "CLASSIFICATION_RANK",
+    "ChunkRecord",
+    "CitationRecord",
+    "Classification",
+    "DocumentStatus",
+    "MetadataEnvelope",
+    "TenantContext",
+    "canonicalize_acl",
+    "classification_to_rank",
+    "compute_acl_hash",
+    "compute_content_hash",
+    "make_chunk_id",
+    "make_doc_id",
+]

@@ -3,7 +3,8 @@
 Boundary rule: never import from `rag_ingest` or `rag_evals`.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import psycopg
@@ -64,36 +65,29 @@ class TenantScopedRepository:
             "active_version": row[4],
         }
 
-    def _tenant_transaction(self, context: TenantContext) -> "_TenantTransaction":
-        return _TenantTransaction(self._connection, context)
-
-
-class _TenantTransaction:
-    def __init__(self, connection: psycopg.Connection[Any], context: TenantContext) -> None:
-        self._connection = connection
-        self._context = context
-        self._transaction = connection.transaction()
-        self._previous_tenant = ""
-
-    def __enter__(self) -> "_TenantTransaction":
-        self._transaction.__enter__()
-        self._previous_tenant = self._connection.execute(
-            "SELECT current_setting('app.current_tenant_id', true)"
-        ).fetchone()[0] or ""
-        self._connection.execute(
-            "SELECT set_config('app.current_tenant_id', %s, true)",
-            (self._context.tenant_id,),
-        )
-        return self
-
-    def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> bool:
-        try:
+    @contextmanager
+    def _tenant_transaction(self, context: TenantContext) -> Iterator[None]:
+        if not isinstance(context, TenantContext):
+            raise TypeError(
+                f"TenantScopedRepository requires a TenantContext, got {type(context).__name__}"
+            )
+        with self._connection.transaction():
+            prev_row = self._connection.execute(
+                "SELECT current_setting('app.current_tenant_id', true)"
+            ).fetchone()
+            previous_tenant = prev_row[0] if prev_row and prev_row[0] else ""
             self._connection.execute(
                 "SELECT set_config('app.current_tenant_id', %s, true)",
-                (self._previous_tenant,),
+                (context.tenant_id,),
             )
-        finally:
-            return self._transaction.__exit__(exc_type, exc_value, traceback)
+            yield
+            # On normal exit, restore prior scope for nested transactions; on exception,
+            # transaction/savepoint rollback automatically reverts SET LOCAL without running
+            # SQL on an aborted transaction.
+            self._connection.execute(
+                "SELECT set_config('app.current_tenant_id', %s, true)",
+                (previous_tenant,),
+            )
 
 
 __all__ = ["TenantContext", "TenantScopedRepository"]
