@@ -100,8 +100,6 @@ def test_cross_tenant_document_isolation_and_rls_hygiene() -> None:
             bad_ctx: Any = None
             with pytest.raises(TypeError, match="TenantContext"):
                 repository.list(bad_ctx)
-            with pytest.raises(TypeError, match="TenantContext"):
-                repository.execute(bad_ctx, "DELETE FROM documents")
 
             # 3. Connection reuse hygiene: no tenant setting bleeds past transaction exit,
             #    and an unscoped query fails closed (0 rows).

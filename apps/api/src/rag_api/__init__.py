@@ -60,16 +60,6 @@ class TenantScopedRepository:
                 return None
             return self._document_row(row)
 
-    def execute(
-        self,
-        context: TenantContext,
-        statement: str,
-        params: Sequence[Any] = (),
-    ) -> int:
-        """Execute a tenant-scoped write and return the affected-row count."""
-        with self._tenant_transaction(context):
-            return self._connection.execute(statement, params).rowcount
-
     @staticmethod
     def _document_row(row: tuple[Any, ...]) -> dict[str, Any]:
         return {
