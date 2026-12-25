@@ -85,6 +85,13 @@ python3 --version
 psql --version
 ```
 
+If `uv` is not found, install the official user-local CLI and start a new shell:
+```bash
+curl -LsSf https://astral.sh/uv/install.sh -o /tmp/uv-install.sh
+sh /tmp/uv-install.sh
+exec zsh
+```
+
 ### 1. Clone and select the repository
 
 Run all commands from the repository root:
@@ -125,7 +132,7 @@ uv sync --all-packages
 Confirm the interpreter and workspace packages:
 ```bash
 ./.venv/bin/python --version
-./.venv/bin/uv pip list
+uv pip list --python .venv/bin/python
 ```
 
 ### 4. Start local infrastructure
@@ -171,12 +178,12 @@ set -a
 source .env
 set +a
 
-./.venv/bin/uv run pytest -v
-./.venv/bin/uv run ruff check .
-MYPYPATH=packages/contracts/src ./.venv/bin/uv run mypy \
+uv run pytest -v
+uv run ruff check .
+MYPYPATH=packages/contracts/src uv run mypy \
   packages/contracts/src/rag_contracts apps/api/src/rag_api \
   services/ingest-worker/src/rag_ingest services/evals/src/rag_evals
-./.venv/bin/uv lock --check
+uv lock --check
 ```
 
 Expected results are all tests passing, no Ruff findings, no mypy findings, and `uv lock --check` completing without changes. The tests cover deterministic contract IDs and envelopes, tenant context behavior, and the PostgreSQL RLS repository integration.
@@ -202,8 +209,9 @@ docker compose --env-file .env -f infra/docker/docker-compose.yml down -v
 
 ### Common fixes
 
-- **`uv sync` says a package is not a workspace member:** ensure the package is listed in the root `tool.uv.workspace.members` and run `./.venv/bin/uv sync --all-packages` from the repository root.
-- **`ModuleNotFoundError: rag_contracts...`:** run `./.venv/bin/uv sync --all-packages`; the API declares the local `rag-contracts` workspace dependency.
+- **`uv` is not found:** install it with the official installer shown in the prerequisites, then start a new shell. `uv` is a host CLI and is not normally placed inside `.venv/bin/`.
+- **`uv sync` says a package is not a workspace member:** ensure the package is listed in the root `tool.uv.workspace.members` and run `uv sync --all-packages` from the repository root.
+- **`ModuleNotFoundError: rag_contracts...`:** run `uv sync --all-packages`; the API declares the local `rag-contracts` workspace dependency.
 - **Broken `.venv`:** remove only `.venv`, recreate it with `uv venv --python 3.14`, then run `uv sync --all-packages`.
 - **Redis port collision:** update `REDIS_PORT` and the host port in `REDIS_URL` in `.env`, then recreate the Redis service with `docker compose --env-file .env -f infra/docker/docker-compose.yml up -d redis`.
 - **Migration connection failure:** verify Postgres is healthy with `docker compose --env-file .env -f infra/docker/docker-compose.yml ps`, then rerun `bash migrations/run.sh`.
