@@ -260,9 +260,11 @@ END;
 $$;
 
 GRANT USAGE ON SCHEMA public TO rag_app;
-GRANT SELECT, INSERT, UPDATE ON tenants TO rag_app;
+GRANT SELECT ON tenants TO rag_app;
+REVOKE INSERT, UPDATE, DELETE ON tenants FROM rag_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON sources, documents, document_versions, chunks, ingestion_jobs TO rag_app;
 GRANT SELECT, INSERT ON audit_events TO rag_app;
+REVOKE UPDATE, DELETE ON audit_events FROM rag_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO rag_app;
 
 INSERT INTO schema_migrations (version) VALUES ('001_phase0_core')

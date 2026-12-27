@@ -37,10 +37,11 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'rag_app_user')\gexec
 -- Allow rag_admin to own and create objects in `public` for migrations.
 SELECT format('GRANT ALL ON SCHEMA public TO %I', :'rag_admin_user')\gexec
 
--- Give rag_app read/write DML access to tables created by rag_admin, without DDL rights.
+-- Give rag_app read access to future tables. Each migration must explicitly grant
+-- only the DML operations required by the application.
 SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'rag_app_user')\gexec
 SELECT format(
-    'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public GRANT SELECT ON TABLES TO %I',
     :'rag_admin_user',
     :'rag_app_user'
 )\gexec

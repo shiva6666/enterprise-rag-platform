@@ -15,3 +15,4 @@ uv run python migrations/run.py
 - **Serialized**: acquires a Postgres advisory lock so two deploys cannot race.
 - **Atomic**: each SQL file runs inside its own transaction.
 - **RLS-enforced**: all 6 tenant tables enable + force Row-Level Security with fail-closed `USING` + `WITH CHECK` policies.
+- **Least-privilege app role**: `rag_app` cannot mutate `tenants` and cannot update or delete `audit_events`.

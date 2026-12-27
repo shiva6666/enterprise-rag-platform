@@ -122,7 +122,23 @@ def test_cross_tenant_document_isolation_and_rls_hygiene() -> None:
                     """
                 )
 
-        # 5. Chunk security fields are derived from the parent document and
+            # 5. The app role cannot mutate tenant records or delete audit rows.
+            with (
+                pytest.raises(psycopg.errors.InsufficientPrivilege),
+                repository._tenant_transaction(tenant_a),
+            ):
+                connection.execute(
+                    "UPDATE tenants SET display_name = 'changed' "
+                    "WHERE tenant_id = 'phase0-a'"
+                )
+
+            with (
+                pytest.raises(psycopg.errors.InsufficientPrivilege),
+                repository._tenant_transaction(tenant_a),
+            ):
+                connection.execute("DELETE FROM audit_events")
+
+        # 6. Chunk security fields are derived from the parent document and
         # existing chunks are updated when document ACL/classification changes.
         with psycopg.connect(admin_url) as connection, connection.transaction():
             connection.execute(
