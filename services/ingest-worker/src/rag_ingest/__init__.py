@@ -3,4 +3,6 @@
 Boundary rule: never import from `rag_api` or `rag_evals`.
 """
 
-__all__: list[str] = []
+from rag_ingest.chunking import MarkdownChunk, chunk_markdown, chunk_markdown_file
+
+__all__ = ["MarkdownChunk", "chunk_markdown", "chunk_markdown_file"]
