@@ -374,3 +374,86 @@ If the guard is missing and a late v2 marks itself current, cron would treat v2 
 - Setting up a golden dataset and a CI eval gate.
 - Designing the ACL fast-path and `acl_set_id` caching.
 - Implementing the ingestion job runner (stage checks, CAS flip, GC sweep) in Python/FastAPI.
+
+---
+
+## 15. Phase 0 Implementation Learnings (Real-World Gotchas)
+
+Concrete lessons captured while actually building and verifying Phase 0 on this repository.
+
+### 15.1 Monorepo & `uv` workspace boundaries
+
+- **Use a virtual root (`package = false`)** in `pyproject.toml`. It gives one lockfile (`uv.lock`) and unified `ruff` / `mypy` / `pytest` config without merging Plane 1 and Plane 2 dependencies into one giant package.
+- **Keep `rag-contracts` pure stdlib.** Zero web frameworks, DB drivers, vector SDKs, or ML/OCR libraries. Both `rag-api` and `rag-ingest` depend on `rag-contracts`, never on each other.
+- **Use `src/` layout + `py.typed` markers** on every workspace package so tests import the installed package (not stray local folders) and `mypy --strict` works cleanly across packages.
+- **Pin Python deliberately** (`.python-version`) and verify native wheels for PDF/DOCX/DB libraries before bumping.
+
+### 15.2 Local Docker stack gotchas
+
+- **MinIO → SeaweedFS (`chrislusf/seaweedfs:4.59`)**: MinIO discontinued free pre-built public Docker Hub images, so we switched to single-node SeaweedFS with `-s3` as a persistent, S3-compatible drop-in behind the same `ObjectStore` interface.
+- **Bind local dev ports to `127.0.0.1` only** so Postgres, Redis, S3, and OTel are never exposed on the LAN.
+- **Redis hygiene**: pass `REDISCLI_AUTH` in the healthcheck env (avoids leaking passwords into process args via `-a`) and set `--maxmemory-policy noeviction` so queued jobs aren't silently dropped under memory pressure.
+- **Distroless containers (`otel-collector-contrib`)**: no `sh`, `wget`, or `curl` inside the image — expose the `health_check` port (`:13133`) and probe it from the host instead of writing a permanently broken container healthcheck.
+- **Parameterize ports in `.env`** (`REDIS_PORT`, `POSTGRES_PORT`, etc.) — `127.0.0.1:6379` collided immediately with an existing host Redis listener.
+
+### 15.3 PostgreSQL RLS traps we actually hit
+
+1. **Superusers bypass even `FORCE ROW LEVEL SECURITY`.**
+   - Create two non-privileged roles at init time (`01-init-roles.sh`): `rag_admin` (owns schema, runs migrations) and `rag_app` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`, runtime queries only).
+   - Escape dynamic role names/passwords safely with `format('%I' / '%L')` + `\gexec`.
+2. **`FORCE RLS` applies to `rag_admin` too.**
+   - Our live test failed immediately with `InsufficientPrivilege: new row violates row-level security policy for table "tenants"` when `rag_admin` tried to insert test tenants without scoping `app.current_tenant_id`. Seed and clean up **per tenant** inside a scoped transaction — that proves `FORCE RLS` actually bites.
+3. **Default privileges are too broad (`003_rag_app_least_privilege.sql`).**
+   - `ALTER DEFAULT PRIVILEGES ... GRANT SELECT, INSERT, UPDATE, DELETE` silently gave `rag_app` mutation access to `tenants` and `audit_events`. Explicitly `REVOKE INSERT, UPDATE, DELETE ON tenants` and `REVOKE UPDATE, DELETE ON audit_events` so the runtime role can never rewrite tenant egress flags or tamper with audit history.
+4. **Always use transaction-local `SET LOCAL` (`set_config(..., true)`), never session `SET`.**
+   - With pooled connections, session-level `SET` leaks Tenant A into Tenant B's next request if a handler crashes before resetting.
+   - `current_setting('app.current_tenant_id', true)` returns `NULL` when unset, and `tenant_id = NULL` evaluates to `FALSE` → **fail closed (0 rows)** on any unscoped query.
+5. **Composite PKs & FKs include `tenant_id`** (`PRIMARY KEY (tenant_id, doc_id)`, `FOREIGN KEY (tenant_id, doc_id) REFERENCES documents(tenant_id, doc_id)`), preventing cross-tenant foreign-key references even in raw SQL.
+
+### 15.4 Database-enforced security propagation (`002_phase0_security_propagation.sql`)
+
+Instead of trusting every app write path to keep denormalized security fields in sync:
+
+- `documents_classification_rank` (`BEFORE INSERT OR UPDATE`) derives `classification_rank` (0..3) directly from `classification` so the two can never drift.
+- `chunks_security_fields` (`BEFORE INSERT OR UPDATE`) **overwrites** chunk `acl` and `classification_rank` from the parent `documents` row — even if a buggy worker passes `ARRAY['grp:wrong'], 3`, Postgres forces the authoritative parent values.
+- `documents_security_fields` (`AFTER UPDATE OF acl, classification, classification_rank`) automatically propagates changes to all existing child `chunks`.
+
+### 15.5 Python & transaction bugs caught by lint/mypy/tests
+
+- **Never `return` inside `finally:` (`ruff B012`).** The original `_TenantTransaction.__exit__` had `return self._transaction.__exit__(...)` inside `finally:`, which silently swallowed exceptions raised while resetting `app.current_tenant_id`.
+- **Never run SQL on an aborted Postgres transaction.** Calling `set_config(...)` in `__exit__` after a query raised fails with `InFailedSqlTransaction` and masks the real error. Fix: use `@contextmanager` wrapping `with connection.transaction():` — restore the previous tenant setting only on the normal path; on exception, rollback/savepoint revert automatically restores `SET LOCAL`.
+- **Guard `TenantContext` at runtime too**, not just in type hints (`isinstance(context, TenantContext)` → `TypeError`), so untyped callers fail loudly.
+- **No unsafe generic `execute(sql)` escape hatch** on repositories — expose narrow, typed methods (`list`, `get`) so callers can't bypass ACL/classification predicates.
+- **`mypy --strict` caught real issues** (missing returns due to `-> bool` `__exit__`, unguarded `fetchone()[0]`, and `bool | None` return mismatch).
+
+### 15.6 Decisions locked in ADRs (`docs/adrs/`)
+
+| ADR | Choice Locked | Primary Revisit Trigger |
+|---|---|---|
+| **0001** | Postgres 16 (`pgvector 0.8.5` + `tsvector`) + SeaweedFS S3 | `>5–10M` chunks, `p95 > 80ms`, or BM25 recall gap in Phase 2 evals |
+| **0002** | Shared index + `TenantContext` + `FORCE RLS` (`rag_app`) | Regulated tenant needing dedicated CMK/VPC or filtered-ANN drop |
+| **0003** | RRF (`k = 60`) hybrid fusion default | Weighted/DBSF beats RRF by `≥ +3% NDCG@10` on golden set |
+| **0004** | Heading/structure-aware chunking (`300–450` tok, ~10% overlap, prefix) | Any doc category scores `< 0.80 Recall@20` |
+| **0005** | `1024`-dim L2-normalized cosine embeddings + blue/green alias swap | Alt model/dim yields `≥ +3%` eval lift justifying RAM & re-index |
+| **0006** | Deny-by-default LLM/embedding gateway (`allow_external_llm = false`) | New region/provider/sub-processor or air-gapped deployment |
+
+### 15.7 Phase 0 Exit-Gate Checklist (What Proved It Works)
+
+- `migrations/run.sh` runs idempotently (`schema_migrations` tracks applied versions).
+- Live Postgres test as `rag_app` proves:
+  - `get()` and `list()` isolate tenants via RLS.
+  - Missing `TenantContext` raises `TypeError`.
+  - After transaction exit, `app.current_tenant_id` is reset and an unscoped `SELECT` returns `0` rows.
+  - `WITH CHECK` blocks cross-tenant `INSERT`.
+  - `rag_app` cannot `UPDATE tenants` or `DELETE FROM audit_events`.
+  - Chunk `acl`/`classification_rank` are derived from and propagated by parent `documents` triggers.
+- `ruff check .`, `mypy --strict`, and `uv lock --check` all pass clean.
+
+### 15.8 Phase 0 one-liners to remember
+
+- `FORCE RLS` means nothing if your app connects as a superuser — isolate `rag_admin` vs `rag_app`.
+- Always scope pooled connections with `SET LOCAL` (`set_config(..., true)`), never session `SET`.
+- Revoke what default privileges silently grant (`tenants` mutations, `audit_events` deletes).
+- Put ACL/classification invariants in DB triggers, not just developer discipline.
+- Never `return` in `finally:`, and never run cleanup SQL on an aborted transaction.
+- Unscoped query = `0` rows (fail closed), never "oops, all tenants."

@@ -215,3 +215,38 @@ docker compose --env-file .env -f infra/docker/docker-compose.yml down -v
 - **Broken `.venv`:** remove only `.venv`, recreate it with `uv venv --python 3.14`, then run `uv sync --all-packages`.
 - **Redis port collision:** update `REDIS_PORT` and the host port in `REDIS_URL` in `.env`, then recreate the Redis service with `docker compose --env-file .env -f infra/docker/docker-compose.yml up -d redis`.
 - **Migration connection failure:** verify Postgres is healthy with `docker compose --env-file .env -f infra/docker/docker-compose.yml ps`, then rerun `bash migrations/run.sh`.
+
+---
+
+## Run Phase 1 Locally (API + Worker + Next.js UI)
+
+No external LLM or embedding API key is required for the local vertical slice: Phase 1 defaults to deterministic `1024`-d L2-normalized embeddings and a strictly grounded extractive synthesizer that cites `[S#]` markers. Set `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` and `LLM_BASE_URL` / `LLM_API_KEY` in `.env` (and set `tenants.allow_external_llm = true` for that tenant) to route to OpenAI-compatible endpoints.
+
+```bash
+# 1. Seed the local dev tenant once (as rag_admin)
+set -a && source .env && set +a
+psql "$DATABASE_URL_ADMIN" -c "BEGIN; SELECT set_config('app.current_tenant_id', 't_dev', true); INSERT INTO tenants (tenant_id, display_name) VALUES ('t_dev', 'Local Dev') ON CONFLICT DO NOTHING; COMMIT;"
+
+# 2. Terminal A — Plane 2: FastAPI upload & SSE chat API (:8000)
+set -a && source .env && set +a
+uv run uvicorn rag_api.main:app --host 127.0.0.1 --port 8000 --reload
+
+# 3. Terminal B — Plane 1: Async ingestion worker (drains ingestion_jobs)
+set -a && source .env && set +a
+WORKER_TENANT_IDS=t_dev uv run python -m rag_ingest.worker
+
+# 4. Terminal C — Next.js UI (:3000)
+npm --prefix apps/web run dev
+```
+
+Open `http://localhost:3000` to switch between `grp:eng` and `grp:finance` dev JWT personas, upload PDF/DOCX/MD/HTML documents, ask questions over SSE, and click inline `[S1]` citation pills to inspect exact page provenance.
+
+### Validate Phase 1
+```bash
+set -a && source .env && set +a
+uv run pytest -v
+uv run ruff check .
+uv run mypy -p rag_contracts -p rag_api -p rag_ingest -p rag_evals
+uv lock --check
+npm --prefix apps/web run typecheck && npm --prefix apps/web run build
+```

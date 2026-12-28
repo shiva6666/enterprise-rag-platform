@@ -89,14 +89,14 @@ The reference diagrams are intentionally vendor-neutral. Start with minimal movi
 
 - **Read first**: [`02-parsing-ocr-normalization-and-chunking.md`](concepts/02-parsing-ocr-normalization-and-chunking.md), [`03-embeddings-and-storage-topology.md`](concepts/03-embeddings-and-storage-topology.md), [`05-reranking-context-assembly-and-citations.md`](concepts/05-reranking-context-assembly-and-citations.md)
 - **Deliverables**:
-  - [ ] File upload ingestion endpoint: validates magic bytes, size limits, computes `sha256` `content_hash`, persists raw bytes in S3/MinIO
-  - [ ] Basic pipeline: text extraction (PDF, DOCX, Markdown, HTML), Unicode NFC normalization, recursive character chunking with heading context + overlap
-  - [ ] Deterministic `doc_id`, `version`, `chunk_id` + metadata envelope persisted through every stage
-  - [ ] Batch embedding service with exponential backoff + model name/version/dim stamped on every vector
-  - [ ] Online `/v1/chat` endpoint: JWT stub → `TenantContext` → dense vector search with pre-filter (`tenant_id`, `acl`, `classification`) → top-8 context builder with citation map `[S1..S8]` → LLM call with delimited `<evidence>` block → SSE streaming
-  - [ ] Citation validator stripping any invented `[S#]` not present in the citation map
-  - [ ] Minimal Next.js UI: document uploader + chat pane with inline `[S1]` pills opening the exact source excerpt & page number
-- **Exit Gate**: End-to-end test uploads 20 diverse enterprise docs (policies, runbooks, FAQs) tagged with 2 mock groups (`grp:finance`, `grp:eng`); user in `grp:eng` **never** retrieves or sees references to `grp:finance` docs, even when asking directly about their exact title.
+  - [x] File upload ingestion endpoint: validates magic bytes, size limits, computes `sha256` `content_hash`, persists raw bytes in S3/SeaweedFS
+  - [x] Basic pipeline: text extraction (PDF, DOCX, Markdown, HTML), Unicode NFC normalization, heading-aware Markdown chunking + title context + overlap
+  - [x] Deterministic `doc_id`, `version`, `chunk_id` + metadata envelope persisted through every stage
+  - [x] Batch embedding service with exponential backoff + model name/version/dim stamped on every vector
+  - [x] Online `/v1/chat` & `/v1/chat/stream` endpoints: JWT dev stub → `TenantContext` → dense vector search with pre-filter (`tenant_id`, `acl`, `classification`) → top-8 context builder with citation map `[S1..S8]` → LLM call with delimited `<evidence>` block → SSE streaming
+  - [x] Citation validator stripping any invented `[S#]` not present in the citation map
+  - [x] Minimal Next.js UI: document uploader + chat pane with inline `[S1]` pills opening the exact source excerpt & page number
+- **Exit Gate**: [x] End-to-end test uploads 20 diverse enterprise docs (PDF, DOCX, Markdown, HTML) tagged with 2 mock groups (`grp:finance`, `grp:eng`); user in `grp:eng` **never** retrieves or sees references to `grp:finance` docs, even when asking directly about their exact title.
 
 ---
 

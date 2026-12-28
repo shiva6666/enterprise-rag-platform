@@ -53,6 +53,10 @@ warn_unused_ignores = true
 namespace_packages = true
 explicit_package_bases = true
 
+[[tool.mypy.overrides]]
+module = ["boto3.*", "botocore.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["packages", "apps", "services"]
 addopts = "-q --strict-markers"
