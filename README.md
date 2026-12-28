@@ -16,6 +16,12 @@ Start with the **Roadmap** to sequence your build, then read the **Concept Guide
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Phased Staff-level build roadmap (Phase 0 → Phase 6), tech-stack trade-offs, MVP/V1/GA exit gates, risk register, and sprint-level deliverables | All (1/3, 2/3, 3/3) |
 | [`docs/concepts/00-architecture-overview.md`](docs/concepts/00-architecture-overview.md) | End-to-end mental model, the 3 planes (Ingestion, Serving, Governance), core invariants, failure taxonomy, and cross-diagram trace | All (1/3, 2/3, 3/3) |
 
+### Phase Learning & Interview Guides
+| Guide | Covers | Includes |
+| --- | --- | --- |
+| [`docs/concepts/00-architecture-overview-learning.md`](docs/concepts/00-architecture-overview-learning.md) | Day 0 + Phase 0 (tenancy, `FORCE RLS`, triggers, roles, ADRs, concurrent CAS versioning) | Mermaid + ER diagrams, exact entry points, 16 Staff Level QA, active recall drill, break-it lab, 60s pitch |
+| [`docs/concepts/11-architecture-overview-learning.md`](docs/concepts/11-architecture-overview-learning.md) | Phase 1 (upload validation, parsing, chunking, embeddings, `hnsw.iterative_scan`, citations, egress, Next.js SSE UI) | Sequence + state diagrams, sizing math, exact entry points, 10 Staff Level QA, 3 AM failure modes, active recall drill, 60s pitch |
+
 ### Deep-Dive Concept Guides
 | # | Document | Topics Covered | Diagram Sections |
 | --- | --- | --- | --- |
