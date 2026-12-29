@@ -37,7 +37,7 @@ Start with the **Roadmap** to sequence your build, then read the **Concept Guide
 | Document | Purpose |
 | --- | --- |
 | [`docs/templates/schemas.md`](docs/templates/schemas.md) | Canonical Postgres + `pgvector` DDL, metadata envelope, chunk & citation JSON schemas, OpenSearch & Qdrant mappings, and TypeScript API contracts |
-| [`docs/templates/adr-template.md`](docs/templates/adr-template.md) | Staff-level ADR template + 5 pre-filled starter ADRs covering the highest-leverage architecture decisions |
+| [`docs/templates/adr-template.md`](docs/templates/adr-template.md) and [`docs/adrs/README.md`](docs/adrs/README.md) | Staff-level ADR template and accepted Phase 0/1 architecture decisions |
 
 ---
 
