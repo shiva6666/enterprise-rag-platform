@@ -1,0 +1,108 @@
+# Application services, layered on top of docker-compose.yml (infrastructure).
+# Run with `make up`. Local development only: it seeds a dev tenant and
+# leaves the dev token endpoint enabled.
+# Relative paths resolve from this directory (infra/docker).
+
+x-app-env: &app-env
+  DATABASE_URL_APP: postgresql://${RAG_APP_USER:-rag_app}:${RAG_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-rag_platform}
+  S3_ENDPOINT_URL: http://seaweedfs:8333
+  S3_BUCKET: ${S3_BUCKET:-rag-documents}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-localdev_access_key}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-localdev_secret_key_change_me}
+  EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+  EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-deterministic-hash}
+  EMBEDDING_MODEL_VERSION: ${EMBEDDING_MODEL_VERSION:-v1}
+
+x-db-job: &db-job
+  image: pgvector/pgvector:0.8.1-pg16 # reused only for bash + psql
+  restart: "no"
+  environment:
+    DATABASE_URL_ADMIN: postgresql://${RAG_ADMIN_USER:-rag_admin}:${RAG_ADMIN_PASSWORD}@postgres:5432/${POSTGRES_DB:-rag_platform}
+
+services:
+  migrate:
+    <<: *db-job
+    volumes:
+      - ../../migrations:/work/migrations:ro
+    entrypoint: ["bash", "/work/migrations/run.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  seed-dev-tenant:
+    <<: *db-job
+    entrypoint:
+      - bash
+      - -c
+      - >-
+        psql "$$DATABASE_URL_ADMIN" -v ON_ERROR_STOP=1 -c "BEGIN;
+        SELECT set_config('app.current_tenant_id', 't_dev', true);
+        INSERT INTO tenants (tenant_id, display_name) VALUES ('t_dev', 'Local Dev')
+        ON CONFLICT DO NOTHING; COMMIT;"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/python.Dockerfile
+      args:
+        PACKAGE: rag-api
+    command: ["uvicorn", "rag_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      SEAWEEDFS_MASTER_URL: http://seaweedfs:9333/cluster/status
+      OTEL_HEALTH_URL: http://otel-collector:13133/
+      DEV_JWT_SECRET: ${DEV_JWT_SECRET:-localdev-insecure-jwt-secret-change-me}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=5)"]
+      interval: 10s
+      timeout: 8s
+      retries: 6
+      start_period: 15s
+    depends_on:
+      seed-dev-tenant:
+        condition: service_completed_successfully
+      seaweedfs:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+
+  ingest-worker:
+    build:
+      context: ../..
+      dockerfile: infra/docker/python.Dockerfile
+      args:
+        PACKAGE: rag-ingest
+    command: ["python", "-m", "rag_ingest.worker"]
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      WORKER_TENANT_IDS: t_dev
+    depends_on:
+      seed-dev-tenant:
+        condition: service_completed_successfully
+      seaweedfs:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ../../apps/web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy

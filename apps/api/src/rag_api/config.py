@@ -45,8 +45,10 @@ class Settings:
             s3_secret_access_key=os.environ.get(
                 "S3_SECRET_ACCESS_KEY", "localdev_secret_key_change_me"
             ),
-            seaweedfs_master_url=f"http://127.0.0.1:{master_port}/cluster/status",
-            otel_health_url=f"http://127.0.0.1:{otel_port}/",
+            seaweedfs_master_url=os.environ.get(
+                "SEAWEEDFS_MASTER_URL", f"http://127.0.0.1:{master_port}/cluster/status"
+            ),
+            otel_health_url=os.environ.get("OTEL_HEALTH_URL", f"http://127.0.0.1:{otel_port}/"),
             jwt_secret=os.environ.get("DEV_JWT_SECRET", "localdev-insecure-jwt-secret-change-me"),
             allow_dev_token_endpoint=os.environ.get(
                 "ALLOW_DEV_TOKEN_ENDPOINT", "true"

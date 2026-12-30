@@ -3,9 +3,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-set -a
-source .env
-set +a
+# Containers pass variables directly, so .env is optional.
+if [[ -f .env ]]; then
+    set -a
+    source .env
+    set +a
+fi
 
 psql "$DATABASE_URL_ADMIN" -v ON_ERROR_STOP=1 -c \
     "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"

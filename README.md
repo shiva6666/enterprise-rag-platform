@@ -153,16 +153,7 @@ Wait until Postgres, SeaweedFS, and Redis report `healthy`. The OpenTelemetry co
 
 The stack is deliberately bound to `127.0.0.1`; it is not intended to be reachable from the LAN.
 
-### 5. Run the Phase 0 infrastructure health check
-
-The helper performs the same checks every time: Compose status, Postgres extensions and roles, applied migrations, SeaweedFS, Redis authentication, and the OTel health endpoint.
-```bash
-./scripts/phase0_healthcheck.sh
-```
-
-If you used a non-default port through a one-off shell override, preserve it when calling the script, for example `REDIS_PORT=6380 ./scripts/phase0_healthcheck.sh`.
-
-### 6. Apply database migrations
+### 5. Apply database migrations
 
 Run the migration as `rag_admin` (the schema owner). It creates the seven tenant-scoped tables, enables and forces RLS, creates tenant policies, and keeps document security fields synchronized into chunks:
 ```bash
@@ -176,6 +167,15 @@ docker compose --env-file .env -f infra/docker/docker-compose.yml exec postgres 
   "SELECT version, applied_at FROM schema_migrations ORDER BY version;"
 ```
 
+### 6. Run the Phase 0 infrastructure health check
+
+The helper checks Compose status, Postgres extensions and roles, applied migrations, SeaweedFS, Redis authentication, and the OTel health endpoint. Run it after migrations so `schema_migrations` exists:
+```bash
+./scripts/phase0_healthcheck.sh
+```
+
+If you used a non-default port through a one-off shell override, preserve it when calling the script, for example `REDIS_PORT=6380 ./scripts/phase0_healthcheck.sh`.
+
 ### 7. Run the full Phase 0 validation suite
 
 Load `.env` into the shell so the live RLS integration test connects as `rag_app`, which is `NOSUPERUSER` and `NOBYPASSRLS`:
@@ -186,7 +186,8 @@ set +a
 
 uv run pytest -v
 uv run ruff check .
-MYPYPATH=packages/contracts/src uv run mypy \
+MYPYPATH=packages/contracts/src:apps/api/src:services/ingest-worker/src:services/evals/src \
+  uv run mypy \
   packages/contracts/src/rag_contracts apps/api/src/rag_api \
   services/ingest-worker/src/rag_ingest services/evals/src/rag_evals
 uv lock --check
@@ -223,6 +224,36 @@ docker compose --env-file .env -f infra/docker/docker-compose.yml down -v
 - **Migration connection failure:** verify Postgres is healthy with `docker compose --env-file .env -f infra/docker/docker-compose.yml ps`, then rerun `bash migrations/run.sh`.
 
 ---
+
+## Run the Full Stack with Docker
+
+From the repository root, create and review the local environment file, then build and start the application and its dependencies:
+
+```bash
+cp .env.example .env
+# Review local development credentials in .env before starting.
+make up
+```
+
+`make up` combines the infrastructure and application Compose files. It builds the API, ingestion-worker, and web images; starts PostgreSQL, SeaweedFS, Redis, and the OTel collector; applies pending migrations; seeds the local `t_dev` tenant; and starts the API, worker, and web app. The migration and seed services are one-shot jobs and exit successfully after completing.
+
+| App service | Local URL / role |
+| --- | --- |
+| `api` | `http://127.0.0.1:8000`; FastAPI service, with a readiness check |
+| `web` | `http://127.0.0.1:3000`; Next.js standalone production server |
+| `ingest-worker` | Background ingestion worker; no host port |
+
+Application and infrastructure host ports bind to loopback. This is a **local development stack**, not a production deployment: it seeds `t_dev` and enables the development JWT endpoint. Do not expose it to a shared network or use the sample credentials for production.
+
+```bash
+make ps       # show all services, including completed migration/seed jobs
+make logs     # follow API, worker, and web logs
+make down     # stop the full stack; keep database/object-store/Redis volumes
+```
+
+`make logs` covers the application services. For infrastructure logs and health checks, see [infra/docker/README.md](infra/docker/README.md). To use the Phase 0 infrastructure-only setup instead, follow steps 4–6 above; that path starts dependencies and applies migrations manually.
+
+Stop any API or UI you started outside Docker before running `make up`, as they use the same host ports.
 
 ## Run Phase 1 Locally (API + Worker + Next.js UI)
 
